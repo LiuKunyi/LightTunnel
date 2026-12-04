@@ -9,7 +9,7 @@
 - 可用的 Mihomo 订阅地址，或本地 Mihomo/Clash YAML 文件。
 - 启动 TUN 时可接受 Windows UAC 管理员权限请求。
 
-首次安装时运行 `Install.ps1` 并选择安装目录。同目录有 CAB 时安装器使用本地 CAB；没有 CAB 时从脚本所在的项目目录安装。它不会从 GitHub 下载。安装后不要单独移动或删除 `main.ps1`、`mihomo.exe`、`config`、`data` 等文件。便携使用时可以将安装目录放到 U 盘。
+发行压缩包应包含 `Install.ps1` 和 `Sources.cab`。运行 `Install.ps1` 后选择安装目录；安装器从同目录 CAB 解压，不会从 GitHub 下载。若从完整的开发项目目录运行且没有 CAB，安装器会把该目录作为开发安装源。安装后不要单独移动或删除 `main.ps1`、`mihomo.exe`、`config`、`data` 等文件。
 
 ## 安装与设置 `px` 命令
 
