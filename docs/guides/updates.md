@@ -20,7 +20,7 @@ px update mihomo   # 直接下载并覆盖 Mihomo Core
 px update          # 更新订阅并检查资源和组件
 ```
 
-`start` 每月检查规则资源、Mihomo Core 和 Microsoft Edit；错过检查日后，在下次启动时补查。LightTunnel 自更新入口为 `px update lighttunnel`，GitHub 发行源配置完成前不可用。
+`start` 每月检查规则资源、Mihomo Core 和 Microsoft Edit；错过检查日后，在下次启动时补查。`px update` 会额外读取 GitHub `version-info`，检查 LightTunnel 主程序与补全；`px update lighttunnel` 只检查这两个组件。月度静默更新不会更新 LightTunnel 文件。
 
 ## 相关主题
 

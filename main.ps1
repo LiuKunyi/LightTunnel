@@ -45,6 +45,9 @@ $script:SubscriptionPrepared=[bool]$SubscriptionPrepared
 $Root=[IO.Path]::GetFullPath($PSScriptRoot)
 if(!(Test-Path -LiteralPath (Join-Path $Root 'config\config.yaml') -PathType Leaf)){$parentRoot=Split-Path -Parent $Root;if(Test-Path -LiteralPath (Join-Path $parentRoot 'config\config.yaml') -PathType Leaf){$Root=[IO.Path]::GetFullPath($parentRoot)}}
 $AppVersion='1.0.0'
+$LightTunnelVersionInfoUrl='https://raw.githubusercontent.com/LiuKunyi/LightTunnel/refs/heads/main/version-info'
+$LightTunnelMainUrl='https://raw.githubusercontent.com/LiuKunyi/LightTunnel/refs/heads/main/main.ps1'
+$LightTunnelInstallerUrl='https://raw.githubusercontent.com/LiuKunyi/LightTunnel/refs/heads/main/Install.ps1'
 $Core=Join-Path $Root 'mihomo.exe'
 $DataDir=Join-Path $Root 'data'
 $null=[IO.Directory]::CreateDirectory($DataDir)
@@ -213,11 +216,11 @@ function Show-Help{
   @('sub-remove [序号]','删除订阅；省略序号时交互选择，删除前会确认。'),
   @('test','检查配置、分流规则和 DNS。'),
   @('check','检查 Mihomo 配置语法。'),
-  @('update','更新订阅、规则资源、Mihomo 内核和 Microsoft Edit；LightTunnel 自更新入口预留中。'),
+  @('update','更新订阅、规则资源、Mihomo 内核、Microsoft Edit 和 LightTunnel。'),
   @('update sub [序号[,序号...]|all]','更新指定订阅；可用逗号指定多个序号。'),
   @('update sources','覆盖更新 GeoIP/GeoSite 规则资源。'),
   @('update mihomo','覆盖更新 Mihomo 内核。'),
-  @('update lighttunnel','LightTunnel GitHub 自更新入口（仓库配置后启用）。'),
+  @('update lighttunnel','检查并更新 LightTunnel。'),
   @('import <本地 YAML> [名称]','导入本地 Mihomo 节点配置。'),
   @('edit sub [序号]','编辑订阅目录 JSON，或指定订阅的节点文件。'),
   @('edit config','编辑基础 Mihomo 配置文件 config\config.yaml。'),
@@ -1126,10 +1129,40 @@ function Invoke-MonthlyAutoUpdate{
   $state.lastCheckedMonth=$month;Save-AutoUpdateState $state;Write-AutoUpdateLog ('月度检查完成（{0}）：规则资源更新 {1} 个、已是最新 {2} 个；{3}；{4}。' -f $now.ToString('yyyy-MM-dd HH:mm:ss'),$sources.Updated,$sources.Skipped,$coreStatus,$editStatus)
  }catch{Write-AutoUpdateLog ('月度自动更新失败：'+$_.Exception.Message)}finally{$script:SilentAutoUpdate=$oldSilent}
 }
+function ConvertTo-LightTunnelVersion([string]$Text) {
+ if($Text -notmatch '^\d+(?:\.\d+){0,3}$'){throw ('无效的 LightTunnel 版本号：'+$Text)}
+ $parts=@($Text.Split('.'));while($parts.Count -lt 3){$parts+= '0'}
+ return [version]($parts -join '.')
+}
+function Get-LightTunnelVersionInfo {
+ [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+ $text=(Invoke-WebRequest -UseBasicParsing -Uri $LightTunnelVersionInfoUrl -TimeoutSec 15 -Headers @{'Cache-Control'='no-cache'}).Content
+ try{$obj=ConvertFrom-Json -InputObject $text -ErrorAction Stop;$main=[string]$obj.main;$completion=[string]$obj.completion}catch{$main='';$completion='';foreach($line in ($text -split "`r?`n")){if($line -match '^\s*(?:main|main\.ps1)\s*[:=]\s*["'']?(?<v>\d+(?:\.\d+){1,3})'){$main=$Matches.v};if($line -match '^\s*(?:completion|install|Install\.ps1)\s*[:=]\s*["'']?(?<v>\d+(?:\.\d+){1,3})'){$completion=$Matches.v}}}
+ if(!$main -or !$completion){throw 'GitHub version-info 格式无效；需要 main 与 completion 两个版本号。'}
+ try{$mainVersion=ConvertTo-LightTunnelVersion $main;$completionVersion=ConvertTo-LightTunnelVersion $completion}catch{throw 'GitHub version-info 中的版本号无效。'}
+ return [pscustomobject]@{Main=$mainVersion;Completion=$completionVersion}
+}
+function Get-PxCompletionVersion {
+ foreach($profile in @([string]$PROFILE,(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'))){if(Test-Path -LiteralPath $profile){$body=[IO.File]::ReadAllText($profile,[Text.Encoding]::UTF8);if($body -match '(?m)^# LightTunnel px completion version: (?<v>\d+(?:\.\d+){0,3})$'){try{return ConvertTo-LightTunnelVersion $Matches.v}catch{}}}}
+ return ConvertTo-LightTunnelVersion '0'
+}
+function Invoke-LightTunnelSelfUpdate([switch]$OnlyCheck) {
+ $latest=Get-LightTunnelVersionInfo;$updatedMain=$false;$updatedCompletion=$false;$messages=[Collections.Generic.List[string]]::new()
+ if($latest.Main -gt [version]$AppVersion){
+  $temp=Join-Path $Root 'runtime\main.ps1.update';$backup=Join-Path $Root 'runtime\main.ps1.previous';[IO.Directory]::CreateDirectory((Split-Path $temp))|Out-Null
+  try{Invoke-WebRequest -UseBasicParsing -Uri $LightTunnelMainUrl -OutFile $temp -TimeoutSec 45;$tokens=$null;$parseErrors=$null;[System.Management.Automation.Language.Parser]::ParseFile($temp,[ref]$tokens,[ref]$parseErrors)|Out-Null;if($parseErrors.Count){throw '下载的 LightTunnel 文件语法检查失败。'};$body=[IO.File]::ReadAllText($temp,[Text.Encoding]::UTF8);$versionMatch=[regex]::Match($body,'(?m)^\$AppVersion\s*=\s*["''](?<v>\d+(?:\.\d+){1,3})["'']');if(!$versionMatch.Success -or [version]$versionMatch.Groups['v'].Value -ne $latest.Main){throw 'LightTunnel 版本与 version-info 不一致。'};if(Test-Path $backup){Remove-Item $backup -Force};Move-Item -LiteralPath (Join-Path $Root 'main.ps1') -Destination $backup -Force;try{Move-Item -LiteralPath $temp -Destination (Join-Path $Root 'main.ps1') -Force}catch{Move-Item -LiteralPath $backup -Destination (Join-Path $Root 'main.ps1') -Force;throw};$updatedMain=$true;$messages.Add(('LightTunnel 已更新至 {0}' -f $latest.Main))}finally{Remove-Item $temp -Force -ErrorAction SilentlyContinue}
+ }else{$messages.Add('LightTunnel 已是最新')}
+ $installedCompletion=Get-PxCompletionVersion
+ if($latest.Completion -gt $installedCompletion){
+  $temp=Join-Path $Root 'runtime\Install.ps1.update';[IO.Directory]::CreateDirectory((Split-Path $temp))|Out-Null
+  try{Invoke-WebRequest -UseBasicParsing -Uri $LightTunnelInstallerUrl -OutFile $temp -TimeoutSec 45;$tokens=$null;$parseErrors=$null;[System.Management.Automation.Language.Parser]::ParseFile($temp,[ref]$tokens,[ref]$parseErrors)|Out-Null;if($parseErrors.Count){throw '下载的 LightTunnel 文件语法检查失败。'};$body=[IO.File]::ReadAllText($temp,[Text.Encoding]::UTF8);if($body -notmatch "'UpdateCompletion'"){throw 'GitHub 上的 Install.ps1 不支持更新 LightTunnel；请先上传新版 Install.ps1。'};& $temp -Action UpdateCompletion -InstallRoot $Root -CompletionVersion $latest.Completion.ToString();if($LASTEXITCODE -and $LASTEXITCODE -ne 0){throw '执行 LightTunnel 更新失败。'};$updatedCompletion=$true;$messages.Add(('LightTunnel 已更新至 {0}' -f $latest.Completion))}finally{Remove-Item $temp -Force -ErrorAction SilentlyContinue}
+ }else{$messages.Add('LightTunnel 已是最新')}
+ return [pscustomobject]@{UpdatedMain=$updatedMain;UpdatedCompletion=$updatedCompletion;Messages=@($messages)}
+}
 function Invoke-UpdateCommand([string]$subcommand,[string]$argument){
  if(!$subcommand){$subcommand='all'}
  $normalized=$subcommand.ToLowerInvariant();if($normalized -eq 'sub'){$target=$argument;if(!$target){$script:PendingUpdateTarget=$null;Invoke-InteractivePage {$script:PendingUpdateTarget=Read-UpdateSubscriptionSelection};$target=$script:PendingUpdateTarget;if(!$target){return}};Update-Subscriptions $target;return}
- if($normalized -eq 'lighttunnel'){$script:UpdateFinalMessage='LightTunnel 的 GitHub 发布源尚未配置；配置公开仓库和发行包后即可启用此命令。';return}
+ if($normalized -eq 'lighttunnel'){try{$script:UpdateFinalMessage=(Invoke-LightTunnelSelfUpdate).Messages -join [Environment]::NewLine}catch{$script:UpdateHadFailure=$true;$global:LASTEXITCODE=1;$script:UpdateFinalMessage='更新失败：LightTunnel 更新检查失败。'+[Environment]::NewLine+$_.Exception.Message};return}
  if($normalized -notin @('all','sources','mihomo')){throw "命令 'update' 不接受参数 '$subcommand'。输入 ? 或 /? 查看帮助。"}
  $restartCore=$false;$script:UpdateFinalMessage=$null;$script:UpdateHadFailure=$false
  if($normalized -eq 'sources'){
@@ -1153,8 +1186,9 @@ function Invoke-UpdateCommand([string]$subcommand,[string]$argument){
   }
   $core=Update-OfficialCore $corePlan;if($core.Updated){$successLines.Add(('Mihomo 内核已更新至 {0}' -f $core.Version))}else{$neutralLines.Add('Mihomo 内核已是最新')}
  }catch{$failureLines.Add('Mihomo 内核更新失败');$script:UpdateHadFailure=$true}
- try{Set-OperationStage '正在检查 Microsoft Edit 版本';$editPlan=Get-OfficialEditPlan -Quiet;$editResult=Update-OfficialEdit $editPlan;$state=Get-AutoUpdateState;$state.pendingEdit=[bool]$editResult.Pending;Save-AutoUpdateState $state;if($editResult.Pending){$neutralLines.Add('Microsoft Edit 正在使用，待下次启动更新')}elseif($editResult.Updated){$successLines.Add(('Microsoft Edit 已更新至 {0}' -f $editResult.Version))}else{$neutralLines.Add('Microsoft Edit 已是最新')}}catch{$failureLines.Add('Microsoft Edit 更新失败');$script:UpdateHadFailure=$true}
+ try{Set-OperationStage '正在检查 Microsoft Edit 版本';$editPlan=Get-OfficialEditPlan -Quiet;$editResult=Update-OfficialEdit $editPlan;$state=Get-AutoUpdateState;$state.pendingEdit=[bool]$editResult.Pending;Save-AutoUpdateState $state;if($editResult.Pending){$neutralLines.Add('Microsoft Edit 正在使用，待下次启动更新')}elseif($editResult.Updated){$successLines.Add(('Microsoft Edit 已更新至 {0}' -f $editResult.Version))}else{$neutralLines.Add('Microsoft Edit 已是最新')}}catch{$failureLines.Add(('Microsoft Edit 更新失败：{0}' -f $_.Exception.Message));$script:UpdateHadFailure=$true}
  if($restartCore){try{Start-Core *> $null}catch{$failureLines.Add('Mihomo 核心重新启动失败');$script:UpdateHadFailure=$true}}
+ try{$lightTunnel=Invoke-LightTunnelSelfUpdate;foreach($message in $lightTunnel.Messages){if($message -like '*已更新至*'){$successLines.Add($message)}else{$neutralLines.Add($message)}}}catch{$failureLines.Add(('LightTunnel 更新失败：{0}' -f $_.Exception.Message));$script:UpdateHadFailure=$true}
  $lines=[Collections.Generic.List[string]]::new();foreach($line in $subscriptionLines){$lines.Add($line)};if($successLines.Count){if($lines.Count){$lines.Add('')};$lines.Add('更新成功：');foreach($line in $successLines){$lines.Add($line)}};if($failureLines.Count){if($lines.Count){$lines.Add('')};$lines.Add('更新失败：');foreach($line in $failureLines){$lines.Add($line)}};if($neutralLines.Count){if($lines.Count){$lines.Add('')};foreach($line in $neutralLines){$lines.Add($line)}};$script:UpdateFinalMessage=$lines -join [Environment]::NewLine;if($script:UpdateHadFailure){$global:LASTEXITCODE=1}
 }
 function Get-SubscriptionTextKind([string]$Text){$value=$Text.TrimStart([char]0xFEFF);if($value -match '(?m)^\s*proxies\s*:'){return 'yaml'};if($value -match '(?im)^\s*(?:ss|ssr|vmess|vless|trojan|hysteria2|hy2|anytls|tuic|socks5?|https?)://'){return 'links'};return ''}

@@ -1,31 +1,30 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Install', 'Task')]
+    [ValidateSet('Install', 'Task', 'UpdateCompletion')]
     [string]$Action = 'Install',
     [string]$ExpectedUser = '',
     [string]$InstallRoot = '',
+    [string]$CompletionVersion = '',
     [ValidateSet('Install', 'Remove')]
     [string]$TaskAction = 'Install',
     [switch]$EnableStartup
 )
 
 $ErrorActionPreference = 'Stop'
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '1.0.0' }
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
 $launcher = Join-Path $root 'px.cmd'
-$completionFile = [IO.Path]::GetFullPath((Join-Path $root 'px-completion.ps1'))
 $taskName = 'LightTunnel-TUN'
 $legacyTaskName = 'PortableMihomo-TUN'
 $beginMarker = '# LightTunnel px completion BEGIN'
 $endMarker = '# LightTunnel px completion END'
 $legacyBeginMarker = '# Portable Mihomo px completion BEGIN'
 $legacyEndMarker = '# Portable Mihomo px completion END'
-$githubCabUrl = '' # Reserved for the public release URL; installation currently uses a local CAB only.
 if ($InstallRoot) {
     $root = [IO.Path]::GetFullPath($InstallRoot)
     $manager = Join-Path $root 'main.ps1'
     $launcher = Join-Path $root 'px.cmd'
-    $completionFile = [IO.Path]::GetFullPath((Join-Path $root 'px-completion.ps1'))
 }
 
 function Write-Title([string]$Text) {
@@ -54,12 +53,9 @@ function Remove-ProfileMarkerBlock([string]$Text, [string]$Begin, [string]$End, 
 }
 
 function Set-PxCompletion([switch]$Remove) {
-    if (!$Remove -and !(Test-Path -LiteralPath $completionFile -PathType Leaf)) {
-        throw 'px-completion.ps1 was not found beside Install.ps1.'
-    }
+    if (!$Remove -and !$script:PxCompletionText) { throw 'Install.ps1 does not contain the px completion implementation.' }
     $legacyPattern = '(?ms)^# Portable Mihomo px completion\r?\n\$pxApplication = Get-Command[^\r\n]*\r?\nif \(\$pxApplication\) \{\r?\n    \$pxCompletionFile = [^\r\n]*\r?\n    if \(Test-Path[^\r\n]*\r?\n\}\r?\n?'
-    $quotedFile = $completionFile.Replace("'", "''")
-    $block = $beginMarker + [Environment]::NewLine + "if ([IO.File]::Exists('$quotedFile')) { . '$quotedFile' }" + [Environment]::NewLine + $endMarker
+    $block = $beginMarker + [Environment]::NewLine + ('# LightTunnel px completion version: {0}' -f $PxCompletionVersion) + [Environment]::NewLine + $script:PxCompletionText.Trim() + [Environment]::NewLine + $endMarker
     $changed = New-Object 'System.Collections.Generic.List[string]'
     foreach ($profilePath in (Get-ProfilePaths)) {
         $existing = if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
@@ -88,6 +84,7 @@ function Set-PxCompletion([switch]$Remove) {
     } else {
         Write-Host 'px Tab completion is already installed.' -ForegroundColor Gray
     }
+    if (!$Remove -and $script:PxCompletionText) { . ([scriptblock]::Create($script:PxCompletionText)) }
 }
 
 function Update-CurrentUserPath([switch]$Remove) {
@@ -115,12 +112,10 @@ function Set-InstallRoot([string]$InstallRoot) {
     $script:root = [IO.Path]::GetFullPath($InstallRoot)
     $script:manager = Join-Path $script:root 'main.ps1'
     $script:launcher = Join-Path $script:root 'px.cmd'
-    $script:completionFile = [IO.Path]::GetFullPath((Join-Path $script:root 'px-completion.ps1'))
 }
 
 function Install-PxLaunchFiles {
     $launcher = Join-Path $root 'px.cmd'
-    $completion = Join-Path $root 'px-completion.ps1'
     $launcherText = @'
 @echo off
 setlocal
@@ -188,7 +183,7 @@ $pxArgumentCompleter = {
         switch ($verb.ToLowerInvariant()) {
             'list' { if ($position -eq 0) { $candidates = @('country','type','order','delay') } }
             'update' {
-                if ($position -eq 0) { $candidates = @('all','sources','mihomo','sub') }
+                if ($position -eq 0) { $candidates = @('all','sources','mihomo','sub','lighttunnel') }
                 elseif ($position -eq 1 -and $arguments[0] -eq 'sub') {
                     $candidates = @('all')
                     $pxApp = Get-Command -Name 'px.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -213,8 +208,8 @@ $pxArgumentCompleter = {
 Register-ArgumentCompleter -CommandName px -ParameterName Argument -ScriptBlock $pxArgumentCompleter
 Register-ArgumentCompleter -CommandName px -ParameterName Remaining -ScriptBlock $pxArgumentCompleter
 '@
+    $script:PxCompletionText = $completionText
     [IO.File]::WriteAllText($launcher, $launcherText, [Text.Encoding]::ASCII)
-    [IO.File]::WriteAllText($completion, $completionText, [Text.UTF8Encoding]::new($true))
 }
 
 function Read-InstallRoot {
@@ -314,6 +309,18 @@ function Invoke-InstallWizard {
     Write-Host '安装完成。请重新打开 PowerShell，然后运行 px start。' -ForegroundColor Green
 }
 
+function Invoke-UpdateCompletion {
+    if (!$InstallRoot) {
+        $pxCommand = Get-Command -Name 'px.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($pxCommand) { Set-InstallRoot (Split-Path -Parent $pxCommand.Source) }
+    }
+    if (!$InstallRoot -and !(Get-Command -Name 'px.cmd' -CommandType Application -ErrorAction SilentlyContinue)) { throw '找不到已安装的 px.cmd；请通过 Install.ps1 安装后再更新补全。' }
+    Install-PxLaunchFiles
+    Set-PxCompletion
+    Broadcast-EnvironmentChange
+    Write-Host 'LightTunnel 已更新，并已应用到当前 PowerShell 会话。' -ForegroundColor Green
+}
+
 function Set-UninstallRegistration {
     $keyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightTunnel'
     New-Item -Path $keyPath -Force | Out-Null
@@ -411,6 +418,7 @@ function Invoke-Action([string]$SelectedAction) {
     switch ($SelectedAction) {
         'Install' { Invoke-InstallWizard }
         'Task' { Invoke-ElevatedTaskAction $TaskAction }
+        'UpdateCompletion' { Invoke-UpdateCompletion }
     }
 }
 

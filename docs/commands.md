@@ -100,12 +100,12 @@ px spinfo-set website "https://provider.example"
 
 | 命令 | 用途 |
 | --- | --- |
-| `px update` | 更新全部远程订阅，并检查规则资源、Mihomo Core 和 Microsoft Edit。 |
+| `px update` | 更新全部远程订阅，并检查规则资源、Mihomo Core、Microsoft Edit 和 LightTunnel 组件。 |
 | `px update sub` | 打开订阅选择页；输入序号更新所选项，输入 `a` 更新全部。 |
 | `px update sub <序号[,序号...]\|all>` | 更新一个、多个或全部远程订阅；本地导入项会跳过。 |
 | `px update sources` | 直接获取并覆盖 GeoIP/GeoSite 规则资源。 |
 | `px update mihomo` | 直接获取并覆盖 Mihomo Core。 |
-| `px update lighttunnel` | LightTunnel 主程序更新入口（发行源配置后启用）。 |
+| `px update lighttunnel` | 读取 GitHub `version-info`，检查并更新 LightTunnel。 |
 | `px logs [debug,info,warning,error]` | 打开日志页；省略等级显示所有可用等级。按 `Ctrl+S` 暂停，`Ctrl+Q` 恢复，`Ctrl+C` 返回。 |
 
 ```powershell
