@@ -4,7 +4,7 @@ LightTunnel 是面向 Windows 10/11 x64 的便携式 Mihomo 命令行管理工�
 
 ## 快速开始
 
-1. 解压发行压缩包；其中应有 `Install.ps1` 和 `Sources.cab`。运行 `Install.ps1`，它会从同目录的 CAB 安装。独立运行 `Install.ps1` 的 GitHub 下载功能需先配置仓库发布地址。
+1. 解压发行压缩包；其中应有 `Install.ps1` 和 `Sources.cab`。运行 `Install.ps1`，它会从同目录的 CAB 安装。
 2. 按提示输入安装目录。安装器随后设置当前用户 PATH 和 PowerShell Tab 补全，并询问是否设置登录自启。选择登录自启时，Windows 会请求一次管理员授权并创建登录任务；该任务只负责登录后启动。
 3. 重新打开 PowerShell，执行 `px sub-add` 添加订阅；按提示输入订阅地址和名称。
 4. 执行 `px start` 启动 Mihomo 与 TUN；需要时 Windows 会请求管理员权限。
