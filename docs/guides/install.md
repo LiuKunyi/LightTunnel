@@ -14,7 +14,7 @@
 
 CAB 至少要包含 `main.ps1`、`Uninstall.ps1`、`config\config.yaml` 和 `config\countries.json`。将 `Install.ps1` 放在 CAB 旁边。安装器会在目标目录生成 `px.cmd`，并将其内置的 Tab 补全代码写入 PowerShell Profile。补全不需要额外文件。Mihomo、Edit 和 GeoIP/GeoSite 资源可按发行包大小与离线需求选择是否打包。
 
-向导最后询问是否在 Windows 登录时自动启动 Mihomo TUN。选择启用时，Windows 会请求一次管理员授权并注册登录任务。手动运行 `px start` 时，TUN 仍可能触发 UAC。
+向导最后询问是否在 Windows 登录时自动启动 Mihomo TUN。选择启用时，Windows 会请求一次管理员授权并注册登录任务。手动运行 `px start` 时，TUN 仍会触发 UAC。
 
 安装完成后关闭并重新打开 PowerShell：
 
