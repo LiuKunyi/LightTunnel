@@ -10,7 +10,7 @@ LightTunnel 是面向 Windows 10/11 x64 的便携式轻量化 Mihomo 命令行�
 4. 执行 `px start` 启动 Mihomo 与 TUN；需要时 Windows 会请求管理员权限。
 5. 用 `px select` 切换节点，或用 `px stop` 停止并恢复网络。
 
-可在 Windows“已安装的应用”中卸载，也可以运行安装目录中的 `Uninstall.ps1`。复制整个安装目录到另一台电脑后，主程序仍使用目录内配置；如需 `px` 命令、Tab 补全、登录自启或控制面板卸载登记，在新电脑重新运行 `Install.ps1` 完成本机设置。
+可在 Windows“已安装的应用”中卸载，也可以运行安装目录中的 `Uninstall.ps1`。复制整个安装目录到另一台电脑后，主程序仍使用目录内配置；如需全局 `px` 命令、Tab 补全或登录自启，在新电脑重新运行 `Install.ps1` 完成本机设置。
 
 尚未配置 `px` 时，可以在安装目录使用 `.\main.ps1` 代替。
 
