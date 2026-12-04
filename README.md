@@ -22,9 +22,3 @@ LightTunnel 是面向 Windows 10/11 x64 的便携式 Mihomo 命令行管理工�
 - [常用功能指南](docs/guides/index.md)：安装、订阅、节点、模式、更新与覆写。
 - [故障排查](docs/troubleshooting.md)
 
-## 重要说明
-
-- `select` 只切换节点，不会刷新订阅。需要查看最新节点时先运行 `px list` 或 `px update sub`。
-- 订阅地址和节点配置可能含有私人凭据。不要把 `config\subscriptions.json`、订阅缓存或实际订阅链接提交到公开仓库。
-- Mihomo 内核、GeoIP/GeoSite 资源和 Microsoft Edit 可通过 `px update` 更新；LightTunnel 的 GitHub 自更新入口预留为 `px update lighttunnel`，待公开仓库和发行包格式确定后启用。
-
