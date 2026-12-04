@@ -1,6 +1,6 @@
 # LightTunnel
 
-LightTunnel 是面向 Windows 10/11 x64 的便携式 Mihomo 命令行管理工具。它使用 Mihomo Core 提供代理与 TUN 接管，通过 PowerShell 管理订阅、节点、分流模式和运行状态。
+LightTunnel 是面向 Windows 10/11 x64 的便携式轻量化 Mihomo 命令行管理工具。它使用 Mihomo Core 提供代理与 TUN 接管，通过 PowerShell 管理订阅、节点、分流模式和运行状态。
 
 ## 快速开始
 
