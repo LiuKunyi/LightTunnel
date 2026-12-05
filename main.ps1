@@ -187,7 +187,7 @@ public static class PortableMihomoConsole {
  }
  Write-Host $Text -ForegroundColor $Color -NoNewline:$NoNewline
 }
-function Write-StatusMessage([string]$Text,[string]$Color='Gray'){$separator=$Text.IndexOf('：');if($separator -lt 0){$separator=$Text.IndexOf(':')};if($separator -gt 0){Write-TerminalColorText $Text.Substring(0,$separator+1) $Color -NoNewline;Write-Host $Text.Substring($separator+1)}else{Write-TerminalColorText $Text $Color}}
+function Write-StatusMessage([string]$Text,[string]$Color='Gray'){if($Color -eq 'Red'){Write-Host $Text -ForegroundColor Red;return};$separator=$Text.IndexOf('：');if($separator -lt 0){$separator=$Text.IndexOf(':')};if($separator -gt 0){Write-TerminalColorText $Text.Substring(0,$separator+1) $Color -NoNewline;Write-Host $Text.Substring($separator+1)}else{Write-TerminalColorText $Text $Color}}
 function Say-Success([string]$s){if($ElevatedChild){Set-ElevationStage $s;return};Clear-OperationProgress;Write-StatusMessage $s '#16C60C'}
 function Complete-Success([string]$s){if($ElevatedChild){Save-ElevationResult $true $s;return};Clear-OperationProgress;Write-StatusMessage $s '#16C60C'}
 function Set-UpdateFinalMessage([string]$Message){$script:UpdateFinalMessage=$Message}
@@ -301,7 +301,7 @@ function Build-RuntimeConfig([switch]$UseLocalNodes){
  $bootstrap='';if($source -match '^https?://'){try{$uri=[uri]$source;$hostName=$uri.IdnHost.ToLowerInvariant();if($hostName -and $hostName -notmatch '^[0-9.]+$' -and $hostName -notmatch ':'){$bootstrap=@("    '$hostName':",'      - system') -join "`n"}}catch{}}
  $yaml=$yaml.Replace($dnsMarker,$bootstrap);$yaml=Apply-PortableOverrides $yaml $profile $source;if($source -match '^https?://' -and !$UseLocalNodes){$yaml=Add-SubscriptionMainProxyConfig $yaml $source};[IO.Directory]::CreateDirectory((Join-Path $Root 'runtime'))|Out-Null;[IO.File]::WriteAllText($Config,$yaml,[Text.UTF8Encoding]::new($false));return $source
 }
-function Get-Api([string]$path,[int]$TimeoutSeconds=5){try{if($script:ProgressHandoffActive -and $script:ShowWaitProgress -and !$ElevatedChild -and $TimeoutSeconds -ge 4){$task={param($requestUri,$timeoutSec)$r=Invoke-WebRequest -Uri $requestUri -TimeoutSec $timeoutSec -UseBasicParsing;$stream=$r.RawContentStream;$stream.Position=0;$reader=New-Object IO.StreamReader($stream,[Text.Encoding]::UTF8);try{$json=$reader.ReadToEnd()}finally{$reader.Dispose()};ConvertFrom-Json -InputObject $json};$result=Invoke-BackgroundWithProgress $task $script:ProgressMessage @(($Api+$path),$TimeoutSeconds) -KeepProgress;if($null -eq $result){throw 'API 请求未返回数据。'};return $result};$r=Invoke-WebRequest -Uri ($Api+$path) -TimeoutSec $TimeoutSeconds -UseBasicParsing;$stream=$r.RawContentStream;$stream.Position=0;$reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8);try{$json=$reader.ReadToEnd()}finally{$reader.Dispose()};ConvertFrom-Json -InputObject $json}catch{throw ("Mihomo 本机 API 127.0.0.1:19090 不可用；请先运行 .\main.ps1 start。详情：{0}" -f $_.Exception.Message)}}
+function Get-Api([string]$path,[int]$TimeoutSeconds=5){try{if($script:ProgressHandoffActive -and $script:ShowWaitProgress -and !$ElevatedChild -and $TimeoutSeconds -ge 4){$task={param($requestUri,$timeoutSec)$r=Invoke-WebRequest -Uri $requestUri -TimeoutSec $timeoutSec -UseBasicParsing;$stream=$r.RawContentStream;$stream.Position=0;$reader=New-Object IO.StreamReader($stream,[Text.Encoding]::UTF8);try{$json=$reader.ReadToEnd()}finally{$reader.Dispose()};ConvertFrom-Json -InputObject $json};$result=Invoke-BackgroundWithProgress $task $script:ProgressMessage @(($Api+$path),$TimeoutSeconds) -KeepProgress;if($null -eq $result){throw 'API 请求未返回数据。'};return $result};$r=Invoke-WebRequest -Uri ($Api+$path) -TimeoutSec $TimeoutSeconds -UseBasicParsing;$stream=$r.RawContentStream;$stream.Position=0;$reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8);try{$json=$reader.ReadToEnd()}finally{$reader.Dispose()};ConvertFrom-Json -InputObject $json}catch{throw 'Mihomo 未启动，请先运行 px start。'}}
 function Get-InfoField($info,[string[]]$names){if($null -eq $info){return $null};foreach($property in $info.PSObject.Properties){if($names -contains $property.Name -and $null -ne $property.Value -and [string]$property.Value -ne ''){return $property.Value}};return $null}
 function Format-QuotaBytes($value){if($null -eq $value){return '未提供'};try{$number=[double]$value}catch{return '未提供'};if($number -lt 0){return '未提供'};$units=@('B','KB','MB','GB','TB','PB');$i=0;while($number -ge 1024 -and $i -lt ($units.Count-1)){$number=$number/1024;$i++};if($i -eq 0){return ('{0:N0} {1}' -f $number,$units[$i])};return ('{0:N2} {1}' -f $number,$units[$i])}
 function Format-QuotaDate($value){if($null -eq $value -or [string]$value -eq ''){return $null};try{if($value -is [datetime]){return $value.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')};$text=([string]$value).Trim();if($text -match '^\d+(?:\.\d+)?$'){$number=[double]::Parse($text,[Globalization.CultureInfo]::InvariantCulture);if($number -le 0){return $null};if($number -gt 1000000000000){$number=$number/1000};return [DateTimeOffset]::FromUnixTimeSeconds([long][Math]::Floor($number)).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')};return [DateTimeOffset]::Parse($text,[Globalization.CultureInfo]::InvariantCulture).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')}catch{if($_.Exception -is [System.Management.Automation.PipelineStoppedException] -or $_.Exception -is [System.OperationCanceledException]){throw};return $null}}
@@ -737,7 +737,7 @@ function Start-Core([switch]$UseCachedSubscription,[switch]$StartupMaintenanceDo
  # Return immediately when this instance is already healthy; avoid rebuilding configs,
  # refreshing subscriptions, and checking startup assets on an already running core.
   $existing=Get-Process mihomo -ErrorAction SilentlyContinue|Where-Object{$_.Path -eq $Core}|Select-Object -First 1
-  if($existing){if(Test-MihomoApi){Invoke-MonthlyAutoUpdate;Say ("Already running (PID {0})." -f $existing.Id);return};throw ("检测到 Mihomo 进程（PID {0}），但本机 API 无响应。为避免重复启动，请先执行 stop 停止它，再执行 start。" -f $existing.Id)}
+  if($existing){if(Test-MihomoApi){Invoke-MonthlyAutoUpdate;Say ("Already running (PID {0})." -f $existing.Id);return};throw ("检测到 Mihomo 进程（PID {0}），但本机 API 无响应。为避免重复启动，请先运行 px stop，再运行 px start。" -f $existing.Id)}
  $apiLive=$false
  try{$null=Get-Api '/version';$apiLive=$true}catch{}
  if($apiLive){Invoke-MonthlyAutoUpdate;Say 'Mihomo is already running; local API responded.';return}
@@ -792,7 +792,7 @@ function Start-Core([switch]$UseCachedSubscription,[switch]$StartupMaintenanceDo
 
  # Another manager instance may have started while assets or subscription were prepared.
   $existing=Get-Process mihomo -ErrorAction SilentlyContinue|Where-Object{$_.Path -eq $Core}|Select-Object -First 1
-  if($existing){if(Test-MihomoApi){Say ("Already running (PID {0})." -f $existing.Id);return};throw ("准备启动时发现 Mihomo 进程（PID {0}），但本机 API 无响应；未启动第二个核心。请先执行 stop，再执行 start。" -f $existing.Id)}
+  if($existing){if(Test-MihomoApi){Say ("Already running (PID {0})." -f $existing.Id);return};throw ("准备启动时发现 Mihomo 进程（PID {0}），但本机 API 无响应；未启动第二个核心。请先运行 px stop，再运行 px start。" -f $existing.Id)}
  try{$null=Get-Api '/version';Say 'Mihomo is already running; local API responded.';return}catch{}
 
  $startupConfig=Join-Path $Root 'runtime\startup-config.yaml'
@@ -1072,9 +1072,10 @@ function Set-SubscriptionDateInteractive([string]$kind,[string]$action){
  $confirmText=if($neverExpiration){'永不到期'}else{$date.ToString('yyyy年M月d日 H:mm')};$question=if($kind -eq 'reset'){"要更改重置时间为 $confirmText，并每 $periodDays 天自动顺延吗？(y/n)"}elseif($neverExpiration){'要将到期时间设为永不到期吗？(y/n)'}else{"要更改到期时间为 $confirmText 吗？(y/n)"};$answer=(Read-InteractiveLine $question).Trim().ToLowerInvariant();if($answer -notin @('y','yes')){$script:InteractiveResult='已取消。';return};$property=if($kind -eq 'reset'){'resetOverride'}else{'expireOverride'};$storedDate=if($neverExpiration){'never'}else{$date.ToString('o')};Set-ObjectValue $profile $property $storedDate;if($kind -eq 'reset'){Set-ObjectValue $profile 'resetPeriodDays' $periodDays};Save-SubscriptionCatalog $catalog;$script:InteractiveResult=if($kind -eq 'reset'){('重置时间已改为 {0}，每 {1} 天顺延。' -f $confirmText,$periodDays)}elseif($neverExpiration){'到期限制已移除。'}else{('到期时间已改为 {0}。' -f $confirmText)}
 }
 function Test-Routing{
+  $completed=$false
  try{
   Invoke-Check -QuietSuccess -KeepProgress
-  if($script:NoTest){Clear-OperationProgress;Write-Host '';Write-TerminalColorText 'Mihomo 配置检查通过。' '#16C60C';Write-Host '已按 -noTest 跳过出口延迟测试。';return}
+   if($script:NoTest){Clear-OperationProgress;Write-Host '';Write-TerminalColorText 'Mihomo 配置检查通过。' '#16C60C';Write-Host '已按 -noTest 跳过出口延迟测试。';$completed=$true;return}
   $proxy=Get-Api '/proxies/PROXY' 3;$nodeName=[string]$proxy.now;if(!$nodeName){throw 'PROXY 组没有当前节点，请先选择节点。'}
   $checks=@(
    @{Name='入口延迟';Group='PROXY';Url='http://cp.cloudflare.com/generate_204';Entry=$true},
@@ -1094,9 +1095,10 @@ function Test-Routing{
   $results=@(Invoke-BackgroundWithProgress $task '正在测延迟' @($Api,$requestJson));$resultByName=@{};foreach($item in $results){$resultByName[[string]$item.Name]=$item};$entryResult=$resultByName['入口延迟'];$failed=0;$nameColumnWidth=0;foreach($check in @($checks|Where-Object{!$_.Entry})){$nameColumnWidth=[Math]::Max($nameColumnWidth,(Get-TextDisplayWidth $check.Name))}
   Write-Host '';Write-TerminalColorText 'Mihomo 配置检查通过。' '#16C60C';Write-Host '';Write-Host ('节点名称：{0}' -f (Format-NodeName $nodeName));Write-Host '入口延迟： ' -NoNewline -ForegroundColor Blue;if($entryResult -and $entryResult.Delay -gt 0){Write-DelayText $entryResult.Delay}else{Write-Host '测速失败' -NoNewline -ForegroundColor Red};Write-Host '';Write-Host '';Write-TitleText '出口延迟：'
   foreach($check in @($checks|Where-Object{!$_.Entry})){$item=$resultByName[[string]$check.Name];$ms=if($item){[int]$item.Delay}else{0};Write-Host ('  '+$check.Name) -NoNewline;$padding=[Math]::Max(2,$nameColumnWidth-(Get-TextDisplayWidth $check.Name)+2);Write-Host (' '*$padding) -NoNewline;if($ms -gt 0){Write-DelayText $ms}else{Write-Host '测速失败' -NoNewline -ForegroundColor Red;$failed++};Write-Host ''}
-  if($failed){Write-StatusMessage ('test 未完成：{0} 个网站出口测速失败。' -f $failed) 'Red';$global:LASTEXITCODE=1;return}
+   if($failed){Write-StatusMessage ('test 未完成：{0} 个网站出口测速失败。' -f $failed) 'Red';$global:LASTEXITCODE=1;$completed=$true;return}
   Write-TerminalColorText '出口延迟测试通过。' '#16C60C'
- }finally{Clear-OperationProgress;Write-Host ''}
+   $completed=$true
+ }finally{Clear-OperationProgress;if($completed){Write-Host ''}}
 }
 function Show-AppInfo{
  $version='核心版本未知';if(Test-Path -LiteralPath $Core){try{$version=((& $Core -v 2>$null|Out-String).Trim() -split "`r?`n")[0]}catch{}}

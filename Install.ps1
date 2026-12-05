@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '2' }
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '3' }
 $script:QuietSetup = [bool]$Quiet
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
@@ -182,7 +182,13 @@ function global:px {
     if ($NoUpdate) { $forward += '-noUpdate' }
     if ($NoTest) { $forward += '-noTest' }
     $global:LASTEXITCODE = 0
-    & $manager @forward
+    $previousProcessPolicy = Get-ExecutionPolicy -Scope Process
+    try {
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop
+        & $manager @forward
+    } finally {
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy $previousProcessPolicy -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Register-ArgumentCompleter -CommandName px -ParameterName Command -ScriptBlock {
