@@ -1186,22 +1186,23 @@ function Get-LightTunnelVersionInfo {
  try{$obj=ConvertFrom-Json -InputObject $text -ErrorAction Stop;$main=[string]$obj.main;$completion=[string]$obj.completion}catch{$main='';$completion='';foreach($line in ($text -split "`r?`n")){if($line -match '^\s*(?:main|main\.ps1)\s*[:=]\s*["'']?(?<v>\d+(?:\.\d+){1,3})'){$main=$Matches.v};if($line -match '^\s*(?:completion|install|Install\.ps1)\s*[:=]\s*["'']?(?<v>\d+(?:\.\d+){1,3})'){$completion=$Matches.v}}}
  if(!$main -or !$completion){throw 'GitHub version-info 格式无效；需要 main 与 completion 两个版本号。'}
  try{$mainVersion=ConvertTo-LightTunnelVersion $main;$completionVersion=ConvertTo-LightTunnelVersion $completion}catch{throw 'GitHub version-info 中的版本号无效。'}
- return [pscustomobject]@{Main=$mainVersion;Completion=$completionVersion}
+ return [pscustomobject]@{Main=$mainVersion;Completion=$completionVersion;CompletionText=$completion}
 }
-function Get-PxCompletionVersion {
- $versionPath=Join-Path $Root 'runtime\lighttunnel-completion-version.txt';if(Test-Path -LiteralPath $versionPath){try{return ConvertTo-LightTunnelVersion ([IO.File]::ReadAllText($versionPath,[Text.Encoding]::ASCII).Trim())}catch{}}
- foreach($profile in @([string]$PROFILE,(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'))){if(Test-Path -LiteralPath $profile){$body=[IO.File]::ReadAllText($profile,[Text.Encoding]::UTF8);if($body -match '(?m)^# LightTunnel px completion version: (?<v>\d+(?:\.\d+){0,3})$'){try{return ConvertTo-LightTunnelVersion $Matches.v}catch{}};if($body.Contains('# LightTunnel px completion BEGIN') -and $body.Contains('# LightTunnel px completion END') -and $body -match 'Register-ArgumentCompleter\s+-CommandName\s+px'){return ConvertTo-LightTunnelVersion '1.0.0'}}}
- return ConvertTo-LightTunnelVersion '0'
+function Get-PxCompletionVersionText {
+ $versionPath=Join-Path $Root 'runtime\lighttunnel-completion-version.txt';if(Test-Path -LiteralPath $versionPath){try{$value=[IO.File]::ReadAllText($versionPath,[Text.Encoding]::ASCII).Trim();if($value -match '^\d+(?:\.\d+){0,3}$'){return $value}}catch{}}
+ foreach($profile in @([string]$PROFILE,(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'))){if(Test-Path -LiteralPath $profile){$body=[IO.File]::ReadAllText($profile,[Text.Encoding]::UTF8);if($body -match '(?m)^# LightTunnel px completion version: (?<v>\d+(?:\.\d+){0,3})$'){return $Matches.v};if($body.Contains('# LightTunnel px completion BEGIN') -and $body.Contains('# LightTunnel px completion END') -and $body -match 'Register-ArgumentCompleter\s+-CommandName\s+px'){return '1.0.0'}}}
+ return '0'
 }
+function Get-PxCompletionVersion {return (ConvertTo-LightTunnelVersion (Get-PxCompletionVersionText))}
 function Invoke-LightTunnelSelfUpdate([switch]$OnlyCheck,[switch]$Overwrite) {
- $latest=Get-LightTunnelVersionInfo;$updatedMain=$false;$updatedCompletion=$false;$installedCompletion=Get-PxCompletionVersion
- if($OnlyCheck){$messages=[Collections.Generic.List[string]]::new();if($latest.Main -gt [version]$AppVersion){$messages.Add(('LightTunnel 主程序有可用更新：{0}（当前 {1}）。' -f $latest.Main,$AppVersion))}elseif($latest.Main -lt [version]$AppVersion){$messages.Add(('本地 LightTunnel {0} 高于远程版本 {1}。' -f $AppVersion,$latest.Main))};if($latest.Completion -gt $installedCompletion){$messages.Add(('px Tab 补全有可用更新：{0}（当前 {1}）。' -f $latest.Completion,$installedCompletion))};if(!$messages.Count){$messages.Add('LightTunnel 已是最新。')};return [pscustomobject]@{UpdatedMain=$false;UpdatedCompletion=$false;Version=$latest.Main;Messages=@($messages.ToArray())}}
+ $latest=Get-LightTunnelVersionInfo;$updatedMain=$false;$updatedCompletion=$false;$installedCompletionText=Get-PxCompletionVersionText;$installedCompletion=ConvertTo-LightTunnelVersion $installedCompletionText
+ if($OnlyCheck){$messages=[Collections.Generic.List[string]]::new();if($latest.Main -gt [version]$AppVersion){$messages.Add(('LightTunnel 主程序有可用更新：{0}（当前 {1}）。' -f $latest.Main,$AppVersion))}elseif($latest.Main -lt [version]$AppVersion){$messages.Add(('本地 LightTunnel {0} 高于远程版本 {1}。' -f $AppVersion,$latest.Main))};if($latest.Completion -gt $installedCompletion){$messages.Add(('px Tab 补全有可用更新：{0}（当前 {1}）。' -f $latest.CompletionText,$installedCompletionText))};if(!$messages.Count){$messages.Add('LightTunnel 已是最新。')};return [pscustomobject]@{UpdatedMain=$false;UpdatedCompletion=$false;Version=$latest.Main;Messages=@($messages.ToArray())}}
  if($Overwrite -and $latest.Main -lt [version]$AppVersion){throw ('远程 LightTunnel 版本 {0} 低于本地版本 {1}，为避免降级，已取消覆盖。' -f $latest.Main,$AppVersion)}
  if($Overwrite -or $latest.Main -gt [version]$AppVersion){
   $temp=Join-Path $Root 'runtime\main.ps1.update';$backup=Join-Path $Root 'runtime\main.ps1.previous';[IO.Directory]::CreateDirectory((Split-Path $temp))|Out-Null
   try{Save-HttpFileWithProgress $LightTunnelMainUrl $temp '正在下载 LightTunnel 更新' 45;$tokens=$null;$parseErrors=$null;[System.Management.Automation.Language.Parser]::ParseFile($temp,[ref]$tokens,[ref]$parseErrors)|Out-Null;if($parseErrors.Count){throw '下载的 LightTunnel 文件语法检查失败。'};$body=[IO.File]::ReadAllText($temp,[Text.Encoding]::UTF8);$versionMatch=[regex]::Match($body,'(?m)^\$AppVersion\s*=\s*["''](?<v>\d+(?:\.\d+){1,3})["'']');if(!$versionMatch.Success -or [version]$versionMatch.Groups['v'].Value -ne $latest.Main){throw 'LightTunnel 版本与 version-info 不一致。'};$installedMain=Join-Path $Root 'main.ps1';if((Get-FileSha256 $temp) -ne (Get-FileSha256 $installedMain)){if(Test-Path $backup){Remove-Item $backup -Force};Move-Item -LiteralPath $installedMain -Destination $backup -Force;try{Move-Item -LiteralPath $temp -Destination $installedMain -Force}catch{Move-Item -LiteralPath $backup -Destination $installedMain -Force;throw};$updatedMain=$true}}finally{Remove-Item $temp -Force -ErrorAction SilentlyContinue}
  }
- $installedCompletion=Get-PxCompletionVersion
+ $installedCompletionText=Get-PxCompletionVersionText;$installedCompletion=ConvertTo-LightTunnelVersion $installedCompletionText
  if($latest.Completion -gt $installedCompletion -or ($Overwrite -and $latest.Completion -eq $installedCompletion)){
    $temp=Join-Path $Root 'runtime\Install.update.ps1';$stagedInstaller=Join-Path $Root 'runtime\Install.ps1.new';$installerBackup=Join-Path $Root 'runtime\Install.ps1.previous';$installedInstaller=Join-Path $Root 'Install.ps1';$versionPath=Join-Path $Root 'runtime\lighttunnel-completion-version.txt';[IO.Directory]::CreateDirectory((Split-Path $temp))|Out-Null
    $hadInstaller=Test-Path -LiteralPath $installedInstaller -PathType Leaf
@@ -1212,18 +1213,18 @@ function Invoke-LightTunnelSelfUpdate([switch]$OnlyCheck,[switch]$Overwrite) {
     $body=[IO.File]::ReadAllText($temp,[Text.Encoding]::UTF8)
     if($body -notmatch "'UpdateCompletion'"){throw 'GitHub 上的 Install.ps1 尚不支持此版本的 LightTunnel 更新。'}
     $completionVersionMatch=[regex]::Match($body,'(?m)^\$PxCompletionVersion\s*=.*?else\s*\{\s*["''](?<v>\d+(?:\.\d+){1,3})["'']\s*\}')
-    if(!$completionVersionMatch.Success -or [version]$completionVersionMatch.Groups['v'].Value -ne $latest.Completion){throw 'Install.ps1 补全版本与 version-info 不一致。'}
+    if(!$completionVersionMatch.Success -or (ConvertTo-LightTunnelVersion $completionVersionMatch.Groups['v'].Value) -ne $latest.Completion){throw 'Install.ps1 补全版本与 version-info 不一致。'}
     Copy-Item -LiteralPath $temp -Destination $stagedInstaller -Force
     if(Test-Path -LiteralPath $installerBackup){Remove-Item -LiteralPath $installerBackup -Force}
     if($hadInstaller){Move-Item -LiteralPath $installedInstaller -Destination $installerBackup -Force}
     try{Move-Item -LiteralPath $stagedInstaller -Destination $installedInstaller -Force}catch{if($hadInstaller -and (Test-Path -LiteralPath $installerBackup)){Move-Item -LiteralPath $installerBackup -Destination $installedInstaller -Force};throw}
     try{
-     & $installedInstaller -Action UpdateCompletion -InstallRoot $Root -CompletionVersion $latest.Completion.ToString() *> $null
-     [IO.File]::WriteAllText($versionPath,$latest.Completion.ToString(),[Text.Encoding]::ASCII)
+     & $installedInstaller -Action UpdateCompletion -InstallRoot $Root -CompletionVersion $latest.CompletionText *> $null
+     [IO.File]::WriteAllText($versionPath,$latest.CompletionText,[Text.Encoding]::ASCII)
     }catch{
      if(Test-Path -LiteralPath $installedInstaller){Remove-Item -LiteralPath $installedInstaller -Force -ErrorAction SilentlyContinue}
      if($hadInstaller -and (Test-Path -LiteralPath $installerBackup)){Move-Item -LiteralPath $installerBackup -Destination $installedInstaller -Force}
-     if($installedCompletion -gt [version]'0'){[IO.File]::WriteAllText($versionPath,$installedCompletion.ToString(),[Text.Encoding]::ASCII)}
+     if($installedCompletion -gt (ConvertTo-LightTunnelVersion '0')){[IO.File]::WriteAllText($versionPath,$installedCompletionText,[Text.Encoding]::ASCII)}
      throw
     }
     if(Test-Path -LiteralPath $installerBackup){Remove-Item -LiteralPath $installerBackup -Force}

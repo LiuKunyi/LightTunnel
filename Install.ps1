@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '1.0.3' }
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '2' }
 $script:QuietSetup = [bool]$Quiet
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
