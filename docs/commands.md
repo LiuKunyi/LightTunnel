@@ -103,17 +103,27 @@ px spinfo-set website "https://provider.example"
 | `px update` | 更新全部远程订阅，并检查规则资源、Mihomo Core、Microsoft Edit 和 LightTunnel 组件。 |
 | `px update sub` | 打开订阅选择页；输入序号更新所选项，输入 `a` 更新全部。 |
 | `px update sub <序号[,序号...]\|all>` | 更新一个、多个或全部远程订阅；本地导入项会跳过。 |
-| `px update sources` | 直接获取并覆盖 GeoIP/GeoSite 规则资源。 |
-| `px update mihomo` | 直接获取并覆盖 Mihomo Core。 |
-| `px update lighttunnel` | 读取 GitHub `version-info`，检查并更新 LightTunnel。 |
+| `px update sources` | 只检查 GeoIP/GeoSite 规则资源是否需要更新。 |
+| `px update sources overwrite` | 强制下载并覆盖 GeoIP/GeoSite 规则资源。 |
+| `px update mihomo` | 只检查 Mihomo Core 是否有新版本。 |
+| `px update mihomo overwrite` | 强制下载并覆盖 Mihomo Core。 |
+| `px update lighttunnel` | 只检查 LightTunnel 主程序和 Tab 补全是否有更新。 |
+| `px update lighttunnel overwrite` | 强制覆盖更新 LightTunnel 主程序及可更新的 Tab 补全。 |
 | `px logs [debug,info,warning,error]` | 打开日志页；省略等级显示所有可用等级。按 `Ctrl+S` 暂停，`Ctrl+Q` 恢复，`Ctrl+C` 返回。 |
 
+`px update` 会执行实际更新。`px update sources`、`px update mihomo` 和 `px update lighttunnel` 只检查版本，不下载或覆盖文件；在对应命令后加 `overwrite` 才会强制下载并覆盖。`px update sub` 是实际更新订阅，不受这条规则影响。
+
 ```powershell
-px update
-px update sub 1,3
-px update sub all
-px update sources
-px logs warning,error
+px update                         # 更新订阅，并检查、更新资源和程序组件
+px update sub 1,3                 # 更新订阅列表中的第 1 和第 3 项
+px update sub all                 # 更新所有远程订阅
+px update sources                 # 只检查 GeoIP/GeoSite 规则资源是否需要更新
+px update sources overwrite      # 强制下载并覆盖 GeoIP/GeoSite 规则资源
+px update mihomo                  # 只检查 Mihomo Core 是否有新版本
+px update mihomo overwrite       # 强制下载并覆盖 Mihomo Core
+px update lighttunnel             # 只检查 LightTunnel 主程序和 Tab 补全
+px update lighttunnel overwrite  # 强制覆盖 LightTunnel 主程序及可更新的补全
+px logs warning,error            # 只显示 warning 和 error 级别的日志
 ```
 
 ## 配置与覆写
