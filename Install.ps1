@@ -1,17 +1,20 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Install', 'Task', 'UpdateCompletion')]
+    [ValidateSet('Install', 'InstallPackage', 'Task', 'UpdateCompletion')]
     [string]$Action = 'Install',
     [string]$ExpectedUser = '',
     [string]$InstallRoot = '',
     [string]$CompletionVersion = '',
+    [string]$ResultPath = '',
+    [switch]$Quiet,
     [ValidateSet('Install', 'Remove')]
     [string]$TaskAction = 'Install',
     [switch]$EnableStartup
 )
 
 $ErrorActionPreference = 'Stop'
-$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '1.0.0' }
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '1.0.3' }
+$script:QuietSetup = [bool]$Quiet
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
 $launcher = Join-Path $root 'px.cmd'
@@ -27,9 +30,12 @@ if ($InstallRoot) {
     $launcher = Join-Path $root 'px.cmd'
 }
 
+function Write-LightTunnelSuccess([string]$Text) {
+    [Console]::WriteLine(([char]27) + '[38;2;22;198;12m' + $Text + ([char]27) + '[0m')
+}
 function Write-Title([string]$Text) {
     Write-Host ''
-    Write-Host ('=== {0} ===' -f $Text) -ForegroundColor Cyan
+    [Console]::WriteLine(([char]27) + '[94m' + ('=== {0} ===' -f $Text) + ([char]27) + '[0m')
 }
 
 function Get-ProfilePaths {
@@ -76,15 +82,16 @@ function Set-PxCompletion([switch]$Remove) {
             $changed.Add($profilePath)
         }
     }
-    if ($changed.Count) {
+    if (!$script:QuietSetup -and $changed.Count) {
         $verb = if ($Remove) { 'Removed' } else { 'Installed' }
         foreach ($profilePath in $changed) { Write-Host ('{0} px Tab completion: {1}' -f $verb, $profilePath) -ForegroundColor Gray }
-    } elseif ($Remove) {
+    } elseif (!$script:QuietSetup -and $Remove) {
         Write-Host 'No px Tab completion profile entries needed removal.' -ForegroundColor Gray
-    } else {
+    } elseif (!$script:QuietSetup) {
         Write-Host 'px Tab completion is already installed.' -ForegroundColor Gray
     }
     if (!$Remove -and $script:PxCompletionText) { . ([scriptblock]::Create($script:PxCompletionText)) }
+    if (!$Remove) { $versionPath=Join-Path $root 'runtime\lighttunnel-completion-version.txt';[IO.Directory]::CreateDirectory((Split-Path -Parent $versionPath))|Out-Null;[IO.File]::WriteAllText($versionPath,[string]$PxCompletionVersion,[Text.Encoding]::ASCII) }
 }
 
 function Update-CurrentUserPath([switch]$Remove) {
@@ -105,13 +112,32 @@ function Update-CurrentUserPath([switch]$Remove) {
         $processEntries += $normalizedRoot
     }
     $env:Path = $processEntries -join ';'
-    Write-Host $(if ($Remove) { 'Removed LightTunnel from the current user PATH.' } else { 'Added LightTunnel to the current user PATH.' }) -ForegroundColor Gray
+    if (!$script:QuietSetup) { Write-Host $(if ($Remove) { 'Removed LightTunnel from the current user PATH.' } else { 'Added LightTunnel to the current user PATH.' }) -ForegroundColor Gray }
 }
 
 function Set-InstallRoot([string]$InstallRoot) {
     $script:root = [IO.Path]::GetFullPath($InstallRoot)
     $script:manager = Join-Path $script:root 'main.ps1'
     $script:launcher = Join-Path $script:root 'px.cmd'
+}
+
+function Register-LightTunnelApp([string]$InstallPath) {
+    $uninstallScript = Join-Path $InstallPath 'Uninstall.ps1'
+    if (!(Test-Path -LiteralPath $uninstallScript -PathType Leaf)) {
+        throw '无法注册 LightTunnel：安装目录中缺少 Uninstall.ps1。'
+    }
+    $keyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightTunnel'
+    $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $uninstallCommand = '"{0}" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "{1}"' -f $powerShell, $uninstallScript
+    New-Item -Path $keyPath -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'DisplayName' -Value 'LightTunnel' -PropertyType String -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'DisplayVersion' -Value $PxCompletionVersion -PropertyType String -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'Publisher' -Value 'TheLIGHT' -PropertyType String -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'InstallLocation' -Value ([IO.Path]::GetFullPath($InstallPath)) -PropertyType String -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'UninstallString' -Value $uninstallCommand -PropertyType String -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'InstallDate' -Value ([DateTime]::Now.ToString('yyyyMMdd')) -PropertyType String -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'NoModify' -Value 1 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -Path $keyPath -Name 'NoRepair' -Value 1 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
 }
 
 function Install-PxLaunchFiles {
@@ -129,7 +155,7 @@ function global:px {
         [Parameter(Position = 0)]
         [string]$Command,
         [Parameter(Position = 1)]
-        [string]$Argument,
+        [object]$Argument,
         [Parameter(Position = 2, ValueFromRemainingArguments = $true)]
         [string[]]$Remaining,
         [switch]$NoUpdate,
@@ -148,7 +174,10 @@ function global:px {
     }
     $forward = @()
     if ($PSBoundParameters.ContainsKey('Command')) { $forward += $Command }
-    if ($PSBoundParameters.ContainsKey('Argument')) { $forward += $Argument }
+    if ($PSBoundParameters.ContainsKey('Argument')) {
+        if ($Argument -is [array]) { $forward += (@($Argument | ForEach-Object { [string]$_ }) -join ',') }
+        else { $forward += [string]$Argument }
+    }
     if ($Remaining) { $forward += $Remaining }
     if ($NoUpdate) { $forward += '-noUpdate' }
     if ($NoTest) { $forward += '-noTest' }
@@ -206,6 +235,52 @@ $pxArgumentCompleter = {
     foreach ($candidate in @($candidates | Select-Object -Unique)) { if ([string]$candidate -and ([string]$candidate).StartsWith($wordToComplete,[StringComparison]::OrdinalIgnoreCase)) { [System.Management.Automation.CompletionResult]::new([string]$candidate,[string]$candidate,'ParameterValue',[string]$candidate) } }
 }
 Register-ArgumentCompleter -CommandName px -ParameterName Argument -ScriptBlock $pxArgumentCompleter
+$mainScriptCompleter = {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $elements = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text.Trim('"', "'") })
+    $commands = @('start','stop','restart','status','list','select','current','spinfo','spinfo-set','di','ru','go','logs','sub','sub-add','sub-remove','test','check','update','import','recover','edit','?')
+    $candidates = @()
+    $isCommandWord = (($elements.Count -le 1) -or ($elements.Count -eq 2 -and $wordToComplete)) -and !$wordToComplete.StartsWith('-')
+    if ($isCommandWord) {
+        $slash = $wordToComplete.StartsWith('/')
+        $partial = if ($slash) { $wordToComplete.Substring(1) } else { $wordToComplete }
+        foreach ($name in $commands) { if ($name.StartsWith($partial,[StringComparison]::OrdinalIgnoreCase)) { $candidates += $(if($slash){'/' + $name}else{$name}) } }
+    } elseif ($elements.Count -ge 2) {
+        $verb = $elements[1].TrimStart('/').ToLowerInvariant()
+        $arguments = @($elements | Select-Object -Skip 2)
+        if ($wordToComplete -and $arguments.Count -gt 0) { $arguments = @($arguments | Select-Object -First ($arguments.Count - 1)) }
+        $position = $arguments.Count
+        if ($wordToComplete.StartsWith('-') -and $verb -ne 'update') { $candidates = @('-noUpdate','-noTest') }
+        elseif ($position -eq 0) {
+            switch ($verb) {
+                'list' { $candidates = @('country','type','order','delay') }
+                'update' { $candidates = @('all','sources','mihomo','sub','lighttunnel') }
+                'select' { $candidates = @('LOW','HIG','NOL','auto') }
+                'spinfo-set' { $candidates = @('reset','exp','website','auto') }
+                'edit' { $candidates = @('sub','config','merge','script') }
+                'logs' { $candidates = @('debug','info','warning','error') }
+                { $_ -in @('sub','sub-remove') } {
+                    try {
+                        $scriptPath = $elements[0]
+                        if (!(Test-Path -LiteralPath $scriptPath -PathType Leaf)) { $scriptPath = Join-Path $PWD 'main.ps1' }
+                        $catalogPath = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $scriptPath).Path) 'config\subscriptions.json'
+                        if (Test-Path -LiteralPath $catalogPath) { $catalog = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($catalogPath,[Text.Encoding]::UTF8)); $count = @($catalog.subscriptions).Count; if ($count -gt 0) { $candidates = @(1..$count | ForEach-Object { [string]$_ }) } }
+                    } catch {}
+                }
+            }
+        } elseif ($verb -eq 'update' -and $position -eq 1) {
+            if ($arguments[0] -eq 'sub') { $candidates = @('all') } elseif ($arguments[0] -in @('sources','mihomo','lighttunnel')) { $candidates = @('overwrite') }
+        } elseif ($verb -eq 'spinfo-set' -and $position -eq 1) {
+            $candidates = @('auto'); if ($arguments[0] -eq 'exp') { $candidates += 'never' }
+        }
+    }
+    foreach ($candidate in @($candidates | Select-Object -Unique)) {
+        if ([string]$candidate -and ([string]$candidate).StartsWith($wordToComplete,[StringComparison]::OrdinalIgnoreCase)) {
+            [System.Management.Automation.CompletionResult]::new([string]$candidate,[string]$candidate,'ParameterValue',[string]$candidate)
+        }
+    }
+}
+Register-ArgumentCompleter -CommandName 'main.ps1' -ScriptBlock $mainScriptCompleter
 Register-ArgumentCompleter -CommandName px -ParameterName Remaining -ScriptBlock $pxArgumentCompleter
 '@
     $script:PxCompletionText = $completionText
@@ -213,7 +288,18 @@ Register-ArgumentCompleter -CommandName px -ParameterName Remaining -ScriptBlock
 }
 
 function Read-InstallRoot {
-    $defaultPath = Join-Path $env:LOCALAPPDATA 'Programs\LightTunnel'
+    # When the installer is launched from an existing LightTunnel directory,
+    # reuse that directory so it can configure a copied installation in place.
+    $runningFromInstall = (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'main.ps1') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.ps1') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'px.cmd') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config\config.yaml') -PathType Leaf)
+    if (!$InstallRoot -and $runningFromInstall) {
+        return [IO.Path]::GetFullPath($PSScriptRoot)
+    }
+    if ($InstallRoot) { return [IO.Path]::GetFullPath($InstallRoot) }
+
+    $defaultPath = Join-Path $env:ProgramFiles 'LightTunnel'
     while ($true) {
         $answer = (Read-Host ('安装目录（直接回车使用 {0}）' -f $defaultPath)).Trim().Trim('"')
         if (!$answer) { $answer = $defaultPath }
@@ -223,8 +309,14 @@ function Read-InstallRoot {
         $entries = @(Get-ChildItem -LiteralPath $candidate -Force -ErrorAction Stop)
         if (!$entries.Count) { return $candidate }
         $isLightTunnel = (Test-Path -LiteralPath (Join-Path $candidate 'main.ps1') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $candidate 'config\config.yaml') -PathType Leaf)
-        if ($isLightTunnel) {
-            $answer = (Read-Host '该目录已有 LightTunnel；安装程序会保留订阅、节点、覆写、runtime 和 logs。继续覆盖程序文件？(y/n)').Trim().ToLowerInvariant()
+        $hasRetainedLightTunnelData = (Test-Path -LiteralPath (Join-Path $candidate 'config\config.yaml') -PathType Leaf) -and (
+            (Test-Path -LiteralPath (Join-Path $candidate 'config\subscriptions.json') -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $candidate 'config\countries.json') -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $candidate 'config\nodes.yaml') -PathType Leaf)
+        )
+        if ($isLightTunnel -or $hasRetainedLightTunnelData) {
+            $prompt = if ($isLightTunnel) { '该目录已有 LightTunnel；安装程序会保留订阅、节点、覆写、runtime 和 logs。继续覆盖程序文件？(y/n)' } else { '该目录包含卸载后保留的 LightTunnel 配置；将保留现有配置并补齐程序文件。继续安装？(y/n)' }
+            $answer = (Read-Host $prompt).Trim().ToLowerInvariant()
             if ($answer -in @('y','yes')) { return $candidate }
             continue
         }
@@ -246,9 +338,24 @@ function Test-InstallPrivatePath([string]$RelativePath) {
     return $false
 }
 
-function Install-LightTunnelPackage {
-    $installRoot = Read-InstallRoot
+function Install-LightTunnelPackage([string]$SelectedRoot) {
     $cabinet = Get-InstallCabinet
+    $runningFromInstall = (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'main.ps1') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.ps1') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'px.cmd') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config\config.yaml') -PathType Leaf)
+    if (!$cabinet -and !$runningFromInstall) {
+        throw '未找到 Sources.cab。请将 Install.ps1 与 Sources.cab 放在同一目录后重新运行。'
+    }
+    $installRoot = if ($SelectedRoot) { [IO.Path]::GetFullPath($SelectedRoot) } else { Read-InstallRoot }
+    if (Test-PathUnderDirectory $installRoot $env:ProgramFiles) {
+        if ($ExpectedUser -and ![string]::Equals($ExpectedUser, [Security.Principal.WindowsIdentity]::GetCurrent().Name, [StringComparison]::OrdinalIgnoreCase)) {
+            throw ('UAC 切换到了账户 {0}，而当前 Windows 用户是 {1}。请用当前用户的管理员账户授权后重试。' -f [Security.Principal.WindowsIdentity]::GetCurrent().Name, $ExpectedUser)
+        }
+        if (!(Test-Administrator)) {
+            throw '安装到 Program Files 需要由安装向导请求管理员权限。'
+        }
+    }
     $extractRoot = $null
     try {
         $sourceRoot = $PSScriptRoot
@@ -272,6 +379,7 @@ function Install-LightTunnelPackage {
             }
         }
         $installExists = (Test-Path -LiteralPath (Join-Path $installRoot 'main.ps1') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $installRoot 'config\config.yaml') -PathType Leaf)
+        $preserveExistingConfig = Test-Path -LiteralPath (Join-Path $installRoot 'config\config.yaml') -PathType Leaf
         [IO.Directory]::CreateDirectory($installRoot) | Out-Null
         foreach ($file in (Get-ChildItem -LiteralPath $sourceRoot -File -Recurse -Force)) {
             $relative = $file.FullName.Substring($sourceRoot.TrimEnd('\').Length).TrimStart('\')
@@ -279,15 +387,24 @@ function Install-LightTunnelPackage {
             $relativeForMatch = $relative.Replace('\','/')
             $destination = Join-Path $installRoot $relative
             if ([string]::Equals([IO.Path]::GetFullPath($file.FullName), [IO.Path]::GetFullPath($destination), [StringComparison]::OrdinalIgnoreCase)) { continue }
-            if ($installExists -and (Test-Path -LiteralPath $destination -PathType Leaf) -and $relativeForMatch -match '^(?i)config/(config\.yaml|merge\.yaml|override\.ps1)$') { continue }
+            if (($installExists -or $preserveExistingConfig) -and (Test-Path -LiteralPath $destination -PathType Leaf) -and $relativeForMatch -match '^(?i)config/(config\.yaml|merge\.yaml|override\.ps1)$') { continue }
             if ($installExists -and (Test-Path -LiteralPath $destination -PathType Leaf) -and $relativeForMatch -match '^(?i)(mihomo\.exe|edit\.exe|data/(geoip|geosite)\.dat)$') { continue }
             [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $destination -Force -ErrorAction Stop
         }
+        $installerSource = $PSCommandPath
+        if ($installerSource -and (Test-Path -LiteralPath $installerSource -PathType Leaf)) {
+            $installerDestination = Join-Path $installRoot 'Install.ps1'
+            if (![string]::Equals([IO.Path]::GetFullPath($installerSource), [IO.Path]::GetFullPath($installerDestination), [StringComparison]::OrdinalIgnoreCase)) {
+                Copy-Item -LiteralPath $installerSource -Destination $installerDestination -Force -ErrorAction Stop
+            }
+        }
         Set-InstallRoot $installRoot
         Install-PxLaunchFiles
-        if ($cabinet) { Write-Host ('已从本地 CAB 安装到：{0}' -f $root) -ForegroundColor Green }
-        else { Write-Host ('已从项目目录安装到：{0}' -f $root) -ForegroundColor Green }
+        if (Test-PathUnderDirectory $installRoot $env:ProgramFiles) {
+            $writeIdentity = if ($ExpectedUser) { $ExpectedUser } else { [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+            Grant-LightTunnelDataAccess $installRoot $writeIdentity
+        }
     } finally {
         if ($extractRoot) { Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -295,18 +412,78 @@ function Install-LightTunnelPackage {
 
 function Invoke-InstallWizard {
     Write-Title 'LightTunnel 安装'
-    Install-LightTunnelPackage
-    Update-CurrentUserPath
-    Set-PxCompletion
-    Broadcast-EnvironmentChange
-    Set-UninstallRegistration
-    Write-Host 'px PATH 和 PowerShell Tab 补全已配置；重新打开 PowerShell 后生效。' -ForegroundColor Gray
-    $startup = (Read-Host '是否设置为登录 Windows 后自动启动 Mihomo TUN？(y/n)').Trim().ToLowerInvariant()
-    $script:EnableStartupForTask = ($startup -in @('y','yes'))
-    if ($startup -in @('y','yes')) {
-        try { Invoke-ElevatedTaskAction Install } catch { Write-Host ('开机启动设置失败：' + $_.Exception.Message) -ForegroundColor Red }
-    } else { Write-Host '已跳过登录后自动启动。' -ForegroundColor Gray }
-    Write-Host '安装完成。请重新打开 PowerShell，然后运行 px start。' -ForegroundColor Green
+    $previousQuiet = $script:QuietSetup
+    $script:QuietSetup = $true
+    try {
+        $installRoot = Read-InstallRoot
+        if (Get-InstallCabinet) {
+            $configurePx = $true
+        } else {
+            $configurePx = Read-InstallerYesNo '是否将 px 添加到当前用户 PATH 并启用 Tab 补全？'
+        }
+        $enableStartup = Read-InstallerYesNo ('是否添加登录自启任务 {0}（登录后自动启动 Mihomo TUN）？' -f $taskName)
+        $installNeedsElevation = (Test-PathUnderDirectory $installRoot $env:ProgramFiles) -and !(Test-Administrator)
+        if ($installNeedsElevation) {
+            Write-Host '安装到 Program Files 需要管理员权限，正在请求 UAC…' -ForegroundColor Gray
+            Invoke-ElevatedInstallPackage $installRoot $enableStartup
+        } else {
+            Install-LightTunnelPackage -SelectedRoot $installRoot
+        }
+        Set-InstallRoot $installRoot
+        Install-PxLaunchFiles
+        Register-LightTunnelApp $installRoot
+        if ($configurePx) {
+            Update-CurrentUserPath
+            Set-PxCompletion
+            Broadcast-EnvironmentChange
+            Write-LightTunnelSuccess '已添加 px 到当前用户 PATH，并启用 Tab 补全。'
+        } else {
+            Write-Host '已跳过 px PATH 和 Tab 补全配置。' -ForegroundColor Gray
+        }
+        if ($enableStartup) {
+            if ($installNeedsElevation) {
+                Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'LightTunnel\logs\install-task.err.log') -Force -ErrorAction SilentlyContinue
+                Write-LightTunnelSuccess ('已添加登录后自动启动任务：{0}（任务计划程序库）。' -f $taskName)
+            } else {
+                try {
+                    Invoke-ElevatedTaskAction Install
+                    Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'LightTunnel\logs\install-task.err.log') -Force -ErrorAction SilentlyContinue
+                    Write-LightTunnelSuccess ('已添加登录后自动启动任务：{0}（任务计划程序库）。' -f $taskName)
+                } catch {
+                    $taskError = $_.Exception.Message
+                    try {
+                        $taskErrorLog = Save-StartupTaskFailure $taskError
+                        Write-Host ('开机启动设置失败：' + $taskError) -ForegroundColor Red
+                        Write-Host ('错误已保存到：' + $taskErrorLog) -ForegroundColor Gray
+                    } catch { Write-Host ('开机启动设置失败：' + $taskError) -ForegroundColor Red }
+                    [void](Read-Host '按 Enter 查看安装结果')
+                }
+            }
+        } else {
+            Write-Host '已跳过登录后自动启动。' -ForegroundColor Gray
+        }
+        if ($configurePx) { Write-LightTunnelSuccess '安装完成。LightTunnel 已添加到 Windows“已安装的应用”。重新打开 PowerShell 后运行 px start。' }
+        else { Write-LightTunnelSuccess '安装完成。LightTunnel 已添加到 Windows“已安装的应用”。未配置 px；可在安装目录运行 .\main.ps1 start。' }
+        Wait-ForAnyKey
+    } finally { $script:QuietSetup = $previousQuiet }
+}
+
+function Invoke-ElevatedInstallPackage([string]$TargetRoot, [bool]$SetupStartup) {
+    $caller = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $resultPath = Join-Path $env:TEMP ('LightTunnel-install-result-' + [guid]::NewGuid().ToString('N') + '.json')
+    $startupArg = if ($SetupStartup) { ' -EnableStartup' } else { '' }
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Action InstallPackage -InstallRoot "{1}" -ExpectedUser "{2}" -ResultPath "{3}" -Quiet{4}' -f $PSCommandPath, $TargetRoot, $caller, $resultPath, $startupArg
+    try {
+        $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -Wait -PassThru
+        $installResult = $null
+        if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+            try { $installResult = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($resultPath,[Text.Encoding]::UTF8)) -ErrorAction Stop } catch {}
+        }
+        if ($child.ExitCode -ne 0 -or !$installResult -or !$installResult.success) {
+            $reason = if ($installResult -and $installResult.message) { [string]$installResult.message } else { '提权进程未返回成功结果。' }
+            throw ('安装未完成：{0}' -f $reason)
+        }
+    } finally { Remove-Item -LiteralPath $resultPath -Force -ErrorAction SilentlyContinue }
 }
 
 function Invoke-UpdateCompletion {
@@ -318,24 +495,7 @@ function Invoke-UpdateCompletion {
     Install-PxLaunchFiles
     Set-PxCompletion
     Broadcast-EnvironmentChange
-    Write-Host 'LightTunnel 已更新，并已应用到当前 PowerShell 会话。' -ForegroundColor Green
-}
-
-function Set-UninstallRegistration {
-    $keyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightTunnel'
-    New-Item -Path $keyPath -Force | Out-Null
-    $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $uninstaller = Join-Path $root 'Uninstall.ps1'
-    if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw '安装包缺少 Uninstall.ps1。' }
-    New-ItemProperty -LiteralPath $keyPath -Name DisplayName -Value 'LightTunnel' -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name DisplayVersion -Value '1.0.0' -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name Publisher -Value 'TheLIGHT' -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name InstallLocation -Value $root -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name DisplayIcon -Value (Join-Path $root 'mihomo.exe') -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name UninstallString -Value ('"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}"' -f $powerShell,$uninstaller) -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -LiteralPath $keyPath -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
-    Write-Host '已注册到 Windows“已安装的应用”列表。' -ForegroundColor Gray
+    if (!$Quiet) { Write-LightTunnelSuccess 'LightTunnel 已更新，并已应用到当前 PowerShell 会话。' }
 }
 
 function Broadcast-EnvironmentChange {
@@ -358,6 +518,52 @@ function Test-Administrator {
     return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Test-PathUnderDirectory([string]$Path, [string]$Directory) {
+    if (!$Path -or !$Directory) { return $false }
+    try {
+        $fullPath = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        $fullDirectory = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
+        return [string]::Equals($fullPath, $fullDirectory, [StringComparison]::OrdinalIgnoreCase) -or
+            $fullPath.StartsWith(($fullDirectory + '\'), [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
+function Grant-LightTunnelDataAccess([string]$InstallPath, [string]$Identity) {
+    if (!(Test-Administrator)) { throw '设置 Program Files 中的安装目录权限需要管理员权限。' }
+    $account = New-Object System.Security.Principal.NTAccount($Identity)
+    $sid = $account.Translate([Security.Principal.SecurityIdentifier])
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $grant = ('*{0}:(OI)(CI)M' -f $sid.Value)
+    $aclOutput = @(& $icacls $InstallPath /grant $grant /T /Q 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        $details = ($aclOutput | ForEach-Object { $_.ToString().Trim() } | Where-Object { $_ }) -join ' '
+        throw ('无法为当前用户设置安装目录写入权限。' + $(if ($details) { ' ' + $details } else { '' }))
+    }
+}
+
+function Read-InstallerYesNo([string]$Prompt) {
+    while ($true) {
+        $answer = (Read-Host ($Prompt + ' (y/n)')).Trim().ToLowerInvariant()
+        if ($answer -in @('y','yes')) { return $true }
+        if ($answer -in @('n','no')) { return $false }
+        Write-Host '请输入 y 或 n。' -ForegroundColor Yellow
+    }
+}
+
+function Wait-ForAnyKey([string]$Prompt = '按任意键退出。') {
+    Write-Host $Prompt -NoNewline -ForegroundColor Gray
+    try { [void][Console]::ReadKey($true); Write-Host '' }
+    catch { try { [void](Read-Host) } catch {} }
+}
+
+function Save-StartupTaskFailure([string]$Message) {
+    $logPath = Join-Path $env:LOCALAPPDATA 'LightTunnel\logs\install-task.err.log'
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $logPath)) | Out-Null
+    $entry = '[{0}] {1}{2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message, [Environment]::NewLine
+    [IO.File]::WriteAllText($logPath, $entry, [Text.UTF8Encoding]::new($false))
+    return $logPath
+}
+
 function Test-TaskOwnedByThisFolder($Task) {
     if (!$Task) { return $false }
     $expected = [IO.Path]::GetFullPath($manager)
@@ -373,10 +579,20 @@ function Invoke-ElevatedTaskAction([ValidateSet('Install', 'Remove')][string]$Ta
     if (!(Test-Administrator)) {
         $enableStartup = [bool]($EnableStartup -or $script:EnableStartupForTask)
         $startupArg = if ($enableStartup) { ' -EnableStartup' } else { '' }
-        $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Action Task -InstallRoot "{1}" -ExpectedUser "{2}" -TaskAction {3}{4}' -f $PSCommandPath, $root, $caller, $TaskAction, $startupArg
+        $resultPath = Join-Path $env:TEMP ('LightTunnel-task-result-' + [guid]::NewGuid().ToString('N') + '.json')
+        $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Action Task -InstallRoot "{1}" -ExpectedUser "{2}" -TaskAction {3} -ResultPath "{4}" -Quiet{5}' -f $PSCommandPath, $root, $caller, $TaskAction, $resultPath, $startupArg
         Write-Host '需要管理员权限来设置登录启动任务，正在请求 UAC…' -ForegroundColor Gray
-        $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments -Wait -PassThru
-        if ($child.ExitCode -ne 0) { throw '登录启动任务未完成；请查看管理员窗口中的错误信息。' }
+        try {
+            $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -Wait -PassThru
+            $taskResult = $null
+            if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+                try { $taskResult = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($resultPath,[Text.Encoding]::UTF8)) -ErrorAction Stop } catch {}
+            }
+            if ($child.ExitCode -ne 0 -or !$taskResult -or !$taskResult.success) {
+                $reason = if ($taskResult -and $taskResult.message) { [string]$taskResult.message } else { '提权进程未返回成功结果。' }
+                throw ('登录启动任务未完成：{0}' -f $reason)
+            }
+        } finally { Remove-Item -LiteralPath $resultPath -Force -ErrorAction SilentlyContinue }
         return
     }
     if ($ExpectedUser -and ![string]::Equals($ExpectedUser, $caller, [StringComparison]::OrdinalIgnoreCase)) {
@@ -406,17 +622,23 @@ function Invoke-ElevatedTaskAction([ValidateSet('Install', 'Remove')][string]$Ta
         throw 'A LightTunnel-TUN task points to a different folder; it was left unchanged.'
     }
     $taskArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" start' -f $manager
-    $taskAction = New-ScheduledTaskAction -Execute $powerShell -Argument $taskArgs -WorkingDirectory $root
+    $scheduledAction = New-ScheduledTaskAction -Execute $powerShell -Argument $taskArgs -WorkingDirectory $root
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $caller
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Principal $principal -Settings $settings -Description 'Start LightTunnel Mihomo TUN when this user logs on.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $taskName -Action $scheduledAction -Trigger $trigger -Principal $principal -Settings $settings -Description 'Start LightTunnel Mihomo TUN when this user logs on.' -Force | Out-Null
     if ($oldTask) { Unregister-ScheduledTask -TaskName $legacyTaskName -Confirm:$false }
-    Write-Host "LightTunnel will start at this user's next Windows logon." -ForegroundColor Green
+    $registeredTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    if (!(Test-TaskOwnedByThisFolder $registeredTask)) { throw '登录启动任务创建后校验失败。' }
+    if (!$script:QuietSetup) { Write-LightTunnelSuccess "登录后将自动启动 LightTunnel。" }
 }
 
 function Invoke-Action([string]$SelectedAction) {
     switch ($SelectedAction) {
         'Install' { Invoke-InstallWizard }
+        'InstallPackage' {
+            Install-LightTunnelPackage -SelectedRoot $InstallRoot
+            if ($EnableStartup) { Invoke-ElevatedTaskAction Install }
+        }
         'Task' { Invoke-ElevatedTaskAction $TaskAction }
         'UpdateCompletion' { Invoke-UpdateCompletion }
     }
@@ -424,8 +646,20 @@ function Invoke-Action([string]$SelectedAction) {
 
 try {
     Invoke-Action $Action
+    if ($ResultPath) {
+        $resultJson = ConvertTo-Json -InputObject @{ success = $true; message = '' } -Compress
+        [IO.File]::WriteAllText($ResultPath, $resultJson, [Text.UTF8Encoding]::new($false))
+    }
 } catch {
-    Write-Host ('LightTunnel 设置失败：' + $_.Exception.Message) -ForegroundColor Red
+    $errorMessage = $_.Exception.Message
+    if ($ResultPath) {
+        try {
+            $resultJson = ConvertTo-Json -InputObject @{ success = $false; message = $errorMessage } -Compress
+            [IO.File]::WriteAllText($ResultPath, $resultJson, [Text.UTF8Encoding]::new($false))
+        } catch {}
+    }
+    Write-Host ('LightTunnel 设置失败：' + $errorMessage) -ForegroundColor Red
     $global:LASTEXITCODE = 1
-    exit 1
+    if ($ResultPath) { exit 1 }
+    try { [void](Read-Host '按 Enter 返回终端') } catch {}
 }

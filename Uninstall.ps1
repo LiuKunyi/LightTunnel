@@ -4,22 +4,30 @@ $manager = Join-Path $root 'main.ps1'
 $setup = Join-Path $root 'Install.ps1'
 $keyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightTunnel'
 
-function Read-YesNo([string]$Prompt, [bool]$DefaultYes) {
+function Write-LightTunnelSuccess([string]$Text) {
+    [Console]::WriteLine(([char]27) + '[38;2;22;198;12m' + $Text + ([char]27) + '[0m')
+}
+function Read-YesNo([string]$Prompt) {
     while ($true) {
-        $suffix = if ($DefaultYes) { '[Y/n]' } else { '[y/N]' }
-        $answer = (Read-Host ($Prompt + ' ' + $suffix)).Trim().ToLowerInvariant()
-        if (!$answer) { return $DefaultYes }
+        $answer = (Read-Host ($Prompt + ' (y/n)')).Trim().ToLowerInvariant()
         if ($answer -in @('y','yes')) { return $true }
         if ($answer -in @('n','no')) { return $false }
         Write-Host '请输入 y 或 n。' -ForegroundColor Yellow
     }
 }
 
+function Wait-ForAnyKey([string]$Prompt = '按任意键退出。') {
+    Write-Host $Prompt -NoNewline -ForegroundColor Gray
+    try { [void][Console]::ReadKey($true); Write-Host '' }
+    catch { try { [void](Read-Host) } catch {} }
+}
+
+try {
 Write-Host ''
-Write-Host '=== LightTunnel 卸载 ===' -ForegroundColor Cyan
+[Console]::WriteLine(([char]27) + '[94m=== LightTunnel 卸载 ===' + ([char]27) + '[0m')
 Write-Host ('安装目录：{0}' -f $root)
-if (!(Read-YesNo '继续卸载 LightTunnel？' $false)) { Write-Host '已取消卸载。' -ForegroundColor Gray; return }
-$keepData = Read-YesNo '保留订阅、配置、缓存和日志？' $true
+if (!(Read-YesNo '继续卸载 LightTunnel？')) { Write-Host '已取消卸载。' -ForegroundColor Gray; return }
+$keepData = Read-YesNo '保留订阅、配置、缓存和日志？'
 
 if (Test-Path -LiteralPath $manager -PathType Leaf) {
     Write-Host '正在停止 Mihomo…' -ForegroundColor Gray
@@ -60,10 +68,17 @@ if ($keepData) {
         Remove-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     }
     foreach ($name in @('data','docs','work','outputs')) { Remove-Item -LiteralPath (Join-Path $root $name) -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Host ('已卸载程序；用户数据保留在：{0}' -f $root) -ForegroundColor Green
+    Write-LightTunnelSuccess ('已卸载程序；用户数据保留在：{0}' -f $root)
 } else {
     Set-Location -LiteralPath $env:TEMP
     Remove-Item -LiteralPath $root -Recurse -Force
-    Write-Host 'LightTunnel 和用户数据均已删除。' -ForegroundColor Green
+    Write-LightTunnelSuccess 'LightTunnel 和用户数据均已删除。'
 }
+Write-LightTunnelSuccess '卸载完成。'
 Write-Host '请重新打开 PowerShell 以应用 PATH 和补全变更。' -ForegroundColor Gray
+Wait-ForAnyKey
+} catch {
+    Write-Host ([string]$_.Exception.Message) -ForegroundColor Red
+    Wait-ForAnyKey
+    exit 1
+}
