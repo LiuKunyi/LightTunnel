@@ -27,7 +27,7 @@ LightTunnel 不常驻 PowerShell 管理进程。Mihomo 核心在代理运行期�
 | `main.ps1` | LightTunnel 主命令脚本 |
 | `mihomo.exe` | Mihomo Core |
 | `px.cmd`、PowerShell Profile | `px` 命令入口和由 `Install.ps1` 管理的 Tab 补全 |
-| `Install.ps1` | 安装引导、PATH、Tab 补全、控制面板登记和可选登录自启 |
+| `Install.ps1` | 安装引导、PATH、Tab 补全和可选登录自启；随安装目录复制 |
 | `Uninstall.ps1` | 交互式卸载并选择是否保留用户数据 |
 | `config\config.yaml` | 基础 Mihomo 配置 |
 | `config\merge.yaml` | 通用 Mihomo Merge 覆写 |
@@ -42,7 +42,7 @@ LightTunnel 不常驻 PowerShell 管理进程。Mihomo 核心在代理运行期�
 
 `px update` 更新订阅并检查规则资源、Mihomo Core 和 Microsoft Edit。每月 15 日的自动检查在运行 `start` 时触发；如果错过检查日期，会在下次启动时补查。它不会启动常驻后台更新进程。
 
-`px update` 和 `px update lighttunnel` 使用 GitHub `version-info` 分别检查 LightTunnel 主程序与补全版本；月度静默更新不更新这两个组件。
+`px update` 使用 GitHub `version-info` 检查并在有新版时更新 LightTunnel 主程序与补全；月度静默更新不更新这两个组件。`px update lighttunnel`、`px update sources`、`px update mihomo` 会检查对应版本并在有新版时自动更新；在命令末尾加 `overwrite` 可跳过版本差异判断，直接执行最新版覆盖流程。
 
 ## 后续阅读
 

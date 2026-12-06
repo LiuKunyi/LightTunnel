@@ -7,7 +7,7 @@
 1. 执行 `px status` 确认 Mihomo 核心是否运行、API 是否响应以及当前配置路径。
 2. 执行 `px list` 检查活动订阅的本地节点是否已加载。`select` 不会刷新订阅。
 3. 执行 `px update sub` 更新订阅；必要时用 `px sub` 检查活动订阅是否正确。
-4. 执行 `px check` 检查生成后的 Mihomo 配置语法。
+4. 执行 `px test -NoTest` 检查生成后的 Mihomo 配置语法。
 5. 若配置检查失败，查看 `logs\config-check.err.log`；启动或运行错误可查看 `logs\mihomo.err.log` 和 `logs\mihomo-manager.err.log`。
 
 首次使用时确认添加的是 Mihomo/Clash YAML 或可识别的订阅链接。纯节点分享链接文件应通过支持的导入格式处理；内容必须能解析出节点。
@@ -38,8 +38,8 @@
 ## 查看日志
 
 ```powershell
-px logs
-px logs warning,error
+px logs  # 打开日志页并显示所有可用等级。
+px logs warning,error  # 只显示 warning 和 error 等级日志。
 ```
 
 日志页面支持方向键、PageUp/PageDown、Home/End 滚动；按 `Ctrl+S` 暂停输出，按 `Ctrl+Q` 恢复，按 `Ctrl+C` 返回命令行。

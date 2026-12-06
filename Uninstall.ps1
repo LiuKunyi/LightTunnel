@@ -58,7 +58,7 @@ foreach ($profile in $profiles) {
     $text = [regex]::Replace($text, '(?ms)^# LightTunnel px completion BEGIN\r?\n.*?^# LightTunnel px completion END\r?\n?', '')
     $text = $text.TrimEnd("`r","`n")
     if ($text) { $text += [Environment]::NewLine }
-    [IO.File]::WriteAllText($profile, $text, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($profile, $text, [Text.UTF8Encoding]::new($true))
 }
 
 if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath -Recurse -Force }

@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '4' }
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '5' }
 $script:QuietSetup = [bool]$Quiet
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
@@ -76,9 +76,15 @@ function Set-PxCompletion([switch]$Remove) {
             $updated = $updated.TrimEnd("`r", "`n")
             if ($updated) { $updated += [Environment]::NewLine }
         }
-        if ($updated -cne $existing) {
+        $needsBom = $false
+        if (!$Remove -and $updated -ceq $existing) {
+            $bytes = [IO.File]::ReadAllBytes($profilePath)
+            $needsBom = $bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF
+        }
+        if ($updated -cne $existing -or $needsBom) {
             [IO.Directory]::CreateDirectory((Split-Path -Parent $profilePath)) | Out-Null
-            [IO.File]::WriteAllText($profilePath, $updated, [Text.UTF8Encoding]::new($false))
+            # Windows PowerShell 5.1 uses the system code page for files without a BOM.
+            [IO.File]::WriteAllText($profilePath, $updated, [Text.UTF8Encoding]::new($true))
             $changed.Add($profilePath)
         }
     }
@@ -162,16 +168,50 @@ exit /b %errorlevel%
     $completionText = @'
 # Loaded from a PowerShell profile by Install.ps1.
 function global:px {
-    param(
-        [Parameter(Position = 0)]
-        [string]$Command,
-        [Parameter(Position = 1)]
-        [object]$Argument,
-        [Parameter(Position = 2, ValueFromRemainingArguments = $true)]
-        [string[]]$Remaining,
-        [switch]$NoUpdate,
-        [switch]$NoTest
-    )
+    param([switch]$noUpdate, [Alias('n', 'no')][switch]$noTest)
+
+    # Validate typed options before PowerShell forwards any unbound options to main.ps1.
+    if ($PSBoundParameters.Count -or @($args -like '-*').Count) {
+        $typedCommand = $MyInvocation.Statement
+        if (!$typedCommand -and $MyInvocation.Line) {
+            $offset = [Math]::Max(0, $MyInvocation.OffsetInLine - 1)
+            $typedCommand = $MyInvocation.Line.Substring($offset)
+        }
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput([string]$typedCommand, [ref]$null, [ref]$null)
+        $invocation = $parsed.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst]
+        }, $true)
+        $commandElement = $null
+        $invalidOption = $null
+        for ($index = 1; $index -lt $invocation.CommandElements.Count; $index++) {
+            $element = $invocation.CommandElements[$index]
+            if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+                if (!$invalidOption -and $element.ParameterName -notin @('noUpdate', 'noTest')) {
+                    $invalidOption = $element.ParameterName
+                }
+            } elseif (!$commandElement) { $commandElement = $element }
+        }
+        if ($invalidOption) {
+            $commandText = if ($commandElement -is [System.Management.Automation.Language.ConstantExpressionAst]) {
+                [string]$commandElement.Value
+            } elseif ($commandElement) {
+                @($args -notlike '-*') | Select-Object -First 1
+            }
+            $message = "不接受选项 '-{0}'。输入 ? 或 /? 查看帮助。" -f $invalidOption
+            if ($commandText -is [string] -and $commandText.Trim()) {
+                $commandText = $commandText.Trim()
+                if ($commandText.StartsWith('/')) { $commandText = $commandText.Substring(1) }
+                $known = @(& $pxCommandCompleter px Command $commandText $null @{} | ForEach-Object CompletionText)
+                if ($known -notcontains $commandText) {
+                    $message = "未知命令：'{0}'。输入 ? 或 /? 查看帮助。" -f $commandText
+                }
+            }
+            Write-Host $message -ForegroundColor Red
+            $global:LASTEXITCODE = 1
+            return
+        }
+    }
 
     $pxCommand = Get-Command -Name 'px.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$pxCommand) {
@@ -183,30 +223,30 @@ function global:px {
         Write-Error ('main.ps1 was not found beside px.cmd: ' + $manager)
         return
     }
-    $forward = @()
-    if ($PSBoundParameters.ContainsKey('Command')) { $forward += $Command }
-    if ($PSBoundParameters.ContainsKey('Argument')) {
-        if ($Argument -is [array]) { $forward += (@($Argument | ForEach-Object { [string]$_ }) -join ',') }
-        else { $forward += [string]$Argument }
-    }
-    if ($Remaining) { $forward += $Remaining }
-    if ($NoUpdate) { $forward += '-noUpdate' }
-    if ($NoTest) { $forward += '-noTest' }
+    $forward = @(foreach ($argumentValue in $args) {
+        if ($argumentValue -is [array]) { $argumentValue -join ',' }
+        else { $argumentValue }
+    })
+    # A called script can inherit the wrapper's unbound arguments via scope.
+    $args = @()
+    $switches = @{}
+    if ($PSBoundParameters.ContainsKey('noUpdate')) { $switches.noUpdate = $noUpdate }
+    if ($PSBoundParameters.ContainsKey('noTest')) { $switches.noTest = $noTest }
     $global:LASTEXITCODE = 0
     $previousProcessPolicy = Get-ExecutionPolicy -Scope Process
     try {
         Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop
-        & $manager @forward
+        & $manager @switches @forward
     } finally {
         Set-ExecutionPolicy -Scope Process -ExecutionPolicy $previousProcessPolicy -Force -ErrorAction SilentlyContinue
     }
 }
 
-Register-ArgumentCompleter -CommandName px -ParameterName Command -ScriptBlock {
+$pxCommandCompleter = {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
     $slash = $wordToComplete.StartsWith('/')
     $partial = if ($slash) { $wordToComplete.Substring(1) } else { $wordToComplete }
-    $commands = @('start','stop','restart','status','list','select','current','spinfo','di','ru','go','logs','sub','sub-add','sub-remove','spinfo-set','test','check','update','import','recover','edit','?')
+    $commands = @('start','stop','restart','status','list','select','current','spinfo','di','ru','go','logs','sub','sub-add','sub-remove','spinfo-set','test','update','import','recover','edit','?')
     foreach ($name in $commands) {
         if ($name.StartsWith($partial, [StringComparison]::OrdinalIgnoreCase)) {
             $completionValue = if ($slash) { '/' + $name } else { $name }
@@ -249,13 +289,17 @@ $pxArgumentCompleter = {
         }
     }
     if (@($candidates).Count -eq 0 -and !$wordToComplete -and $verb -ne 'update') { $candidates = @('-noUpdate','-noTest') }
-    foreach ($candidate in @($candidates | Select-Object -Unique)) { if ([string]$candidate -and ([string]$candidate).StartsWith($wordToComplete,[StringComparison]::OrdinalIgnoreCase)) { [System.Management.Automation.CompletionResult]::new([string]$candidate,[string]$candidate,'ParameterValue',[string]$candidate) } }
+    foreach ($candidate in @($candidates | Select-Object -Unique)) {
+        if ($candidate -in @('-noUpdate','-noTest') -and $candidate -in $arguments) { continue }
+        if ([string]$candidate -and ([string]$candidate).StartsWith($wordToComplete,[StringComparison]::OrdinalIgnoreCase)) {
+            [System.Management.Automation.CompletionResult]::new([string]$candidate,[string]$candidate,'ParameterValue',[string]$candidate)
+        }
+    }
 }
-Register-ArgumentCompleter -CommandName px -ParameterName Argument -ScriptBlock $pxArgumentCompleter
 $mainScriptCompleter = {
     param($wordToComplete, $commandAst, $cursorPosition)
     $elements = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text.Trim('"', "'") })
-    $commands = @('start','stop','restart','status','list','select','current','spinfo','spinfo-set','di','ru','go','logs','sub','sub-add','sub-remove','test','check','update','import','recover','edit','?')
+    $commands = @('start','stop','restart','status','list','select','current','spinfo','spinfo-set','di','ru','go','logs','sub','sub-add','sub-remove','test','update','import','recover','edit','?')
     $candidates = @()
     $isCommandWord = (($elements.Count -le 1) -or ($elements.Count -eq 2 -and $wordToComplete)) -and !$wordToComplete.StartsWith('-')
     if ($isCommandWord) {
@@ -298,7 +342,24 @@ $mainScriptCompleter = {
     }
 }
 Register-ArgumentCompleter -CommandName 'main.ps1' -ScriptBlock $mainScriptCompleter
-Register-ArgumentCompleter -CommandName px -ParameterName Remaining -ScriptBlock $pxArgumentCompleter
+Register-ArgumentCompleter -Native -CommandName px,px.cmd -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $elements = $commandAst.CommandElements
+    if ($elements.Count -le 1 -or ($elements.Count -eq 2 -and $wordToComplete)) {
+        $candidates = @(& $pxCommandCompleter px Command $wordToComplete $commandAst @{})
+    } else {
+        $candidates = @(& $pxArgumentCompleter px Argument $wordToComplete $commandAst @{})
+        # Only the first positional argument of import takes a filesystem path.
+        if ($elements[1].Extent.Text.TrimStart('/') -ieq 'import' -and !$wordToComplete.StartsWith('-') -and
+            ($elements.Count -eq 2 -or ($elements.Count -eq 3 -and $wordToComplete))) { return }
+    }
+    if ($candidates.Count) { $candidates }
+    else {
+        # Returning no results makes PowerShell fall back to filenames.
+        $unchanged = if ($wordToComplete) { $wordToComplete } else { ' ' }
+        [System.Management.Automation.CompletionResult]::new($unchanged, $unchanged, 'ParameterValue', '没有匹配的 px 参数')
+    }
+}
 '@
     $script:PxCompletionText = $completionText
     [IO.File]::WriteAllText($launcher, $launcherText, [Text.Encoding]::ASCII)

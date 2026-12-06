@@ -3,10 +3,10 @@
 ## 查看节点
 
 ```powershell
-px list          # 按订阅顺序列出
-px list country  # 按国家/地区分组
-px list type     # 按倍率分组
-px list delay    # 按延迟排序
+px list  # 按订阅顺序列出节点。
+px list country  # 按国家和地区分组列出节点。
+px list type  # 按高、正常、低倍率分组列出节点。
+px list delay  # 测速并按延迟从低到高列出节点。
 ```
 
 核心运行时默认显示测得的延迟；`px list -noTest` 省略测速。`list delay` 必须测速。核心未运行时可查看节点清单，但没有实时延迟。
@@ -14,11 +14,11 @@ px list delay    # 按延迟排序
 ## 切换节点
 
 ```powershell
-px select        # 交互选择
-px select 5      # 选择默认列表第 5 项
-px select TW,3   # 选择第 3 个台湾节点
-px select LOW,1  # 选择第 1 个低倍率节点
-px select auto   # 测速后选择延迟最低的节点
+px select  # 打开交互页选择国家、类型和节点。
+px select 5  # 切换到默认节点列表中的第 5 个节点。
+px select "TW,3"  # 切换到台湾分组中的第 3 个节点。
+px select "LOW,1"  # 切换到低倍率分组中的第 1 个节点。
+px select auto  # 测速并切换到延迟最低的节点。
 ```
 
 倍率代码：`HIG` 高倍率、`NOL` 正常倍率、`LOW` 低倍率。未识别倍率的节点归入正常类。`auto` 需要 Mihomo 正在运行；普通交互选择不会刷新订阅。

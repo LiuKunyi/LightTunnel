@@ -15,10 +15,10 @@
 | `px recover` | Mihomo 异常退出、网络路由异常时检查并清理遗留路由。 |
 
 ```powershell
-px start
-px status
-px restart -noUpdate
-px stop
+px start  # 启动 Mihomo 和 TUN。
+px status  # 查看核心、TUN、模式和当前节点状态。
+px restart -noUpdate  # 重启 Mihomo，并跳过订阅更新。
+px stop  # 停止 Mihomo 并检查网络恢复。
 ```
 
 ## 节点与模式
@@ -32,22 +32,21 @@ px stop
 | `px list delay [-noUpdate]` | 必须测速，按延迟升序排列；延迟相同时保持订阅顺序，不支持 `-noTest`。 |
 | `px select` | 打开交互页选择国家/类型，再选择节点；服务器页输入 `0` 返回。按 `Ctrl+C` 取消。选择时不更新订阅。 |
 | `px select <序号>` | 按默认节点列表序号切换。 |
-| `px select <国家代码>,<序号>` | 按该国家分组中的序号切换，例如 `px select TW,3`。 |
-| `px select <类型代码>,<序号>` | 按类型分组序号切换，例如 `px select LOW,1`。 |
+| `px select <国家代码>,<序号>` | 按该国家分组中的序号切换，例如 `px select "TW,3"`。 |
+| `px select <类型代码>,<序号>` | 按类型分组序号切换，例如 `px select "LOW,1"`。 |
 | `px select auto` | 测试节点并选择延迟最低者；需要核心运行。 |
 | `px current [-noUpdate] [-noTest]` | 显示当前模式、节点、延迟和订阅余量/期限摘要；默认刷新当前订阅。 |
 | `px di` / `px ru` / `px go` | 切换直连、规则、全局代理模式；核心运行时立即生效，否则保存至下次启动。 |
 | `px test [-noUpdate] [-noTest]` | 检查配置并测量当前节点入口和常见网站出口延迟；`-noTest` 仅保留配置检查。 |
-| `px check` | 只检查生成后的 Mihomo 配置语法，不做网站测速。 |
 
 ```powershell
-px list country
-px select TW,3
-px list type
-px select LOW,1
-px current
-px ru
-px test
+px list country  # 按国家和地区分组列出节点。
+px select "TW,3"  # 切换到台湾分组中的第 3 个节点。
+px list type  # 按高、正常、低倍率分组列出节点。
+px select "LOW,1"  # 切换到低倍率分组中的第 1 个节点。
+px current  # 查看当前模式、节点延迟和订阅摘要。
+px ru  # 切换为规则分流模式。
+px test  # 检查配置并测试节点入口和网站出口延迟。
 ```
 
 ## 订阅管理
@@ -68,11 +67,11 @@ px test
 订阅链接和节点配置可能含凭据，请勿提交到公开仓库或分享截图。远程订阅不能通过 `import` 代替添加；本地导入项不会执行远程更新。
 
 ```powershell
-px sub-add
-px sub-add "https://subscription.example/path" "示例机场"
-px import "D:\Profiles\profile.yaml" "本地配置"
-px sub
-px sub-remove 2
+px sub-add  # 交互添加并验证远程订阅。
+px sub-add "https://subscription.example/path" "示例机场"  # 添加指定订阅地址并设置名称。
+px import "D:\Profiles\profile.yaml" "本地配置"  # 导入本地 YAML 文件并设置名称。
+px sub  # 显示订阅列表并交互切换。
+px sub-remove 2  # 确认后删除订阅列表中的第 2 项。
 ```
 
 ## 服务商信息
@@ -89,11 +88,11 @@ px sub-remove 2
 日期可用 `YYYYMMDD`、`YYYYMMDDHH`、`YYYYMMDDHHmm` 或 `YYYYMMDDHHmmss`；省略的时间部分按 `0` 处理。重置周期以天为单位。
 
 ```powershell
-px spinfo
-px spinfo-set reset 20260909,30
-px spinfo-set exp 20261213
-px spinfo-set exp never
-px spinfo-set website "https://provider.example"
+px spinfo  # 查看当前订阅的用量、期限和官网信息。
+px spinfo-set reset "20260909,30"  # 设置重置日期，并按 30 天周期顺延。
+px spinfo-set exp 20261213  # 设置当前订阅的到期日期。
+px spinfo-set exp never  # 将当前订阅设为永不到期。
+px spinfo-set website "https://provider.example"  # 设置当前订阅的服务商官网。
 ```
 
 ## 更新与日志
@@ -103,27 +102,25 @@ px spinfo-set website "https://provider.example"
 | `px update` | 更新全部远程订阅，并检查规则资源、Mihomo Core、Microsoft Edit 和 LightTunnel 组件。 |
 | `px update sub` | 打开订阅选择页；输入序号更新所选项，输入 `a` 更新全部。 |
 | `px update sub <序号[,序号...]\|all>` | 更新一个、多个或全部远程订阅；本地导入项会跳过。 |
-| `px update sources` | 只检查 GeoIP/GeoSite 规则资源是否需要更新。 |
-| `px update sources overwrite` | 强制下载并覆盖 GeoIP/GeoSite 规则资源。 |
-| `px update mihomo` | 只检查 Mihomo Core 是否有新版本。 |
-| `px update mihomo overwrite` | 强制下载并覆盖 Mihomo Core。 |
-| `px update lighttunnel` | 只检查 LightTunnel 主程序和 Tab 补全是否有更新。 |
-| `px update lighttunnel overwrite` | 强制覆盖更新 LightTunnel 主程序及可更新的 Tab 补全。 |
+| `px update sources` | 检查 GeoIP/GeoSite 版本；有新版时自动下载并应用。 |
+| `px update sources overwrite` | 无论版本是否变化，都下载并覆盖为最新版 GeoIP/GeoSite 资源。 |
+| `px update mihomo` | 检查 Mihomo Core 版本；有新版时自动下载并应用。 |
+| `px update mihomo overwrite` | 无论版本是否变化，都下载并覆盖为最新版 Mihomo Core。 |
+| `px update lighttunnel` | 检查 LightTunnel 主程序和 Tab 补全；有新版时自动更新。 |
+| `px update lighttunnel overwrite` | 无论版本是否变化，都执行最新版主程序和 Tab 补全的覆盖更新。 |
 | `px logs [debug,info,warning,error]` | 打开日志页；省略等级显示所有可用等级。按 `Ctrl+S` 暂停，`Ctrl+Q` 恢复，`Ctrl+C` 返回。 |
 
-`px update` 会执行实际更新。`px update sources`、`px update mihomo` 和 `px update lighttunnel` 只检查版本，不下载或覆盖文件；在对应命令后加 `overwrite` 才会强制下载并覆盖。`px update sub` 是实际更新订阅，不受这条规则影响。
-
 ```powershell
-px update                         # 更新订阅，并检查、更新资源和程序组件
-px update sub 1,3                 # 更新订阅列表中的第 1 和第 3 项
-px update sub all                 # 更新所有远程订阅
-px update sources                 # 只检查 GeoIP/GeoSite 规则资源是否需要更新
-px update sources overwrite      # 强制下载并覆盖 GeoIP/GeoSite 规则资源
-px update mihomo                  # 只检查 Mihomo Core 是否有新版本
-px update mihomo overwrite       # 强制下载并覆盖 Mihomo Core
-px update lighttunnel             # 只检查 LightTunnel 主程序和 Tab 补全
-px update lighttunnel overwrite  # 强制覆盖 LightTunnel 主程序及可更新的补全
-px logs warning,error            # 只显示 warning 和 error 级别的日志
+px update  # 更新全部远程订阅并检查程序和资源更新。
+px update sub "1,3"  # 更新订阅列表中的第 1 和第 3 项。
+px update sub all  # 更新全部远程订阅。
+px update sources  # 检查版本，并在有新版时自动更新 GeoIP 和 GeoSite。
+px update sources overwrite  # 即使已经是最新版，也重新下载并覆盖 GeoIP 和 GeoSite 资源。
+px update mihomo  # 检查版本，并在有新版时自动更新 Mihomo Core。
+px update mihomo overwrite  # 即使已经是最新版，也重新下载并覆盖 Mihomo Core。
+px update lighttunnel  # 检查版本，并在有新版时自动更新主程序和 Tab 补全。
+px update lighttunnel overwrite  # 即使已经是最新版，也重新执行主程序和 Tab 补全覆盖流程。
+px logs warning,error  # 只显示 warning 和 error 等级日志。
 ```
 
 ## 配置与覆写
@@ -133,15 +130,16 @@ px logs warning,error            # 只显示 warning 和 error 级别的日志
 | `px edit config` | 编辑基础 Mihomo 配置 `config\config.yaml`。 |
 | `px edit merge` | 编辑跨订阅使用的 Mihomo Merge 覆写 `config\merge.yaml`。 |
 | `px edit script` | 编辑 PowerShell 覆写脚本 `config\override.ps1`。 |
-| `px check` | 修改配置后检查生成配置语法。 |
+| `px test -NoTest` | 修改配置后检查生成配置语法。 |
 
-编辑器按项目内 `edit.exe`、系统 `edit.exe`、`notepad.exe` 的顺序查找。覆写错误或 YAML 格式错误可能导致配置无法启动；编辑后建议运行 `px check`。
+编辑器按项目内 `edit.exe`、系统 `edit.exe`、
+otepad.exe` 的顺序查找。覆写错误或 YAML 格式错误可能导致配置无法启动；编辑后建议运行 `px test -NoTest`。
 
 ```powershell
-px edit merge
-px edit script
-px edit config
-px check
+px edit merge  # 编辑通用 Mihomo Merge 覆写文件。
+px edit script  # 编辑 PowerShell 覆写脚本。
+px edit config  # 编辑基础 Mihomo 配置文件。
+px test -NoTest  # 检查生成后的 Mihomo 配置语法。
 ```
 
 ## 通用选项
@@ -149,7 +147,7 @@ px check
 `-noUpdate` 跳过命令中可选的更新流程；`-noTest` 跳过延迟测试和延迟输出。它们适用于支持这些步骤的命令，可同时使用。`list delay` 和 `select auto` 必须测速；`update` 及其子命令不接受这两个选项。
 
 ```powershell
-px list -noUpdate -noTest
-px current -noTest
-px start -noUpdate
+px list -noUpdate -noTest  # 列出节点，不刷新订阅且不测速。
+px current -noTest  # 查看当前状态，但跳过延迟测试。
+px start -noUpdate  # 启动 Mihomo 和 TUN，但跳过订阅更新。
 ```
