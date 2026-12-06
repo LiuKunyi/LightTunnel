@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '3' }
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '4' }
 $script:QuietSetup = [bool]$Quiet
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
@@ -121,6 +121,16 @@ function Set-InstallRoot([string]$InstallRoot) {
     $script:launcher = Join-Path $script:root 'px.cmd'
 }
 
+function Get-LightTunnelAppVersion([string]$InstallPath) {
+    $mainPath = Join-Path $InstallPath 'main.ps1'
+    if (Test-Path -LiteralPath $mainPath -PathType Leaf) {
+        $mainText = [IO.File]::ReadAllText($mainPath, [Text.Encoding]::UTF8)
+        $match = [regex]::Match($mainText, '(?m)^\s*\$AppVersion\s*=\s*["''](?<version>\d+(?:\.\d+){1,3})["'']')
+        if ($match.Success) { return $match.Groups['version'].Value }
+    }
+    throw '无法从 main.ps1 读取 LightTunnel 应用版本。'
+}
+
 function Register-LightTunnelApp([string]$InstallPath) {
     $uninstallScript = Join-Path $InstallPath 'Uninstall.ps1'
     if (!(Test-Path -LiteralPath $uninstallScript -PathType Leaf)) {
@@ -131,7 +141,8 @@ function Register-LightTunnelApp([string]$InstallPath) {
     $uninstallCommand = '"{0}" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "{1}"' -f $powerShell, $uninstallScript
     New-Item -Path $keyPath -Force -ErrorAction Stop | Out-Null
     New-ItemProperty -Path $keyPath -Name 'DisplayName' -Value 'LightTunnel' -PropertyType String -Force -ErrorAction Stop | Out-Null
-    New-ItemProperty -Path $keyPath -Name 'DisplayVersion' -Value $PxCompletionVersion -PropertyType String -Force -ErrorAction Stop | Out-Null
+    $appVersion = Get-LightTunnelAppVersion $InstallPath
+    New-ItemProperty -Path $keyPath -Name 'DisplayVersion' -Value $appVersion -PropertyType String -Force -ErrorAction Stop | Out-Null
     New-ItemProperty -Path $keyPath -Name 'Publisher' -Value 'TheLIGHT' -PropertyType String -Force -ErrorAction Stop | Out-Null
     New-ItemProperty -Path $keyPath -Name 'InstallLocation' -Value ([IO.Path]::GetFullPath($InstallPath)) -PropertyType String -Force -ErrorAction Stop | Out-Null
     New-ItemProperty -Path $keyPath -Name 'UninstallString' -Value $uninstallCommand -PropertyType String -Force -ErrorAction Stop | Out-Null
@@ -223,7 +234,7 @@ $pxArgumentCompleter = {
                     $candidates = @('all')
                     $pxApp = Get-Command -Name 'px.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
                     if ($pxApp) { $catalogPath = Join-Path (Split-Path -Parent $pxApp.Source) 'config\subscriptions.json'; if (Test-Path -LiteralPath $catalogPath) { try { $catalog = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($catalogPath,[Text.Encoding]::UTF8));$count = @($catalog.subscriptions).Count;if ($count -gt 0) { $candidates += @(1..$count | ForEach-Object { [string]$_ }) } } catch {} } }
-                }
+                } elseif ($position -eq 1 -and $arguments[0] -in @('sources','mihomo','lighttunnel')) { $candidates = @('overwrite') }
             }
             { $_ -in @('sub','sub-remove') } {
                 if ($position -eq 0) {
@@ -667,5 +678,6 @@ try {
     Write-Host ('LightTunnel 设置失败：' + $errorMessage) -ForegroundColor Red
     $global:LASTEXITCODE = 1
     if ($ResultPath) { exit 1 }
+    if ($Action -eq 'UpdateCompletion') { throw }
     try { [void](Read-Host '按 Enter 返回终端') } catch {}
 }
