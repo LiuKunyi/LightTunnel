@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '5' }
+$PxCompletionVersion = if ($CompletionVersion) { $CompletionVersion } else { '6' }
 $script:QuietSetup = [bool]$Quiet
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $manager = Join-Path $root 'main.ps1'
@@ -262,7 +262,7 @@ $pxArgumentCompleter = {
     $verb = $tokens[1].TrimStart('/')
     $arguments = @($tokens | Select-Object -Skip 2)
     if ($wordToComplete -and $arguments.Count -gt 0) { $arguments = @($arguments | Select-Object -First ($arguments.Count - 1)) }
-    $position = $arguments.Count
+    $position = @($arguments -notmatch '^-(noUpdate|noTest)$').Count
     $candidates = @()
     if ($wordToComplete.StartsWith('-') -and $verb -ne 'update') { $candidates = @('-noUpdate','-noTest') }
     else {
@@ -310,7 +310,7 @@ $mainScriptCompleter = {
         $verb = $elements[1].TrimStart('/').ToLowerInvariant()
         $arguments = @($elements | Select-Object -Skip 2)
         if ($wordToComplete -and $arguments.Count -gt 0) { $arguments = @($arguments | Select-Object -First ($arguments.Count - 1)) }
-        $position = $arguments.Count
+        $position = @($arguments -notmatch '^-(noUpdate|noTest)$').Count
         if ($wordToComplete.StartsWith('-') -and $verb -ne 'update') { $candidates = @('-noUpdate','-noTest') }
         elseif ($position -eq 0) {
             switch ($verb) {
