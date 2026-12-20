@@ -15,7 +15,8 @@
   [Parameter(DontShow=$true)][switch]$NoElevation,
   [Parameter(DontShow=$true)][switch]$ElevatedChild,
   [Parameter(DontShow=$true)][string]$ElevationResultPath,
-  [Parameter(DontShow=$true)][string]$ElevationProgressPath
+  [Parameter(DontShow=$true)][string]$ElevationProgressPath,
+  [Parameter(DontShow=$true)][switch]$MonthlyWorker
 )
 $Command=$Command.Trim()
 if($Command.StartsWith('/')){$Command=$Command.Substring(1)}
@@ -48,7 +49,7 @@ $script:NoTest=[bool]$NoTest
 $script:SubscriptionPrepared=[bool]$SubscriptionPrepared
 $Root=[IO.Path]::GetFullPath($PSScriptRoot)
 if(!(Test-Path -LiteralPath (Join-Path $Root 'config\config.yaml') -PathType Leaf)){$parentRoot=Split-Path -Parent $Root;if(Test-Path -LiteralPath (Join-Path $parentRoot 'config\config.yaml') -PathType Leaf){$Root=[IO.Path]::GetFullPath($parentRoot)}}
-$AppVersion='1.1.3'
+$AppVersion='1.2.0'
 $LightTunnelVersionInfoUrl='https://raw.githubusercontent.com/LiuKunyi/LightTunnel/refs/heads/main/version-info'
 $LightTunnelMainUrl='https://raw.githubusercontent.com/LiuKunyi/LightTunnel/refs/heads/main/main.ps1'
 $LightTunnelInstallerUrl='https://raw.githubusercontent.com/LiuKunyi/LightTunnel/refs/heads/main/Install.ps1'
@@ -173,7 +174,7 @@ function Set-OperationStage([string]$Message){
  if($script:StaticProgress){$script:ProgressMessage=$Message;try{[Console]::WriteLine(('正在处理：{0}' -f $Message))}catch{Write-Host ('正在处理：{0}' -f $Message)};return}
  $script:ProgressMessage=$Message;if($script:ShowWaitProgress){Pulse-OperationProgress}
 }
-function Pulse-OperationProgress{if($ElevatedChild -or !$script:ShowWaitProgress){return};$frames=@('|','/','-','\');$frame=$frames[$script:ProgressFrame%$frames.Count];$script:ProgressFrame++;Write-ProgressLine $script:ProgressMessage $frame}
+function Pulse-OperationProgress{if($ElevatedChild -or !$script:ShowWaitProgress){return};if($script:LastFrameTime -and $script:ProgressLineActive -and $script:LastFrameMessage -eq $script:ProgressMessage -and ([datetime]::UtcNow-$script:LastFrameTime).TotalMilliseconds -lt 55){return};$script:LastFrameTime=[datetime]::UtcNow;$script:LastFrameMessage=$script:ProgressMessage;$frames=@('|','/','-','\');$frame=$frames[$script:ProgressFrame%$frames.Count];$script:ProgressFrame++;Write-ProgressLine $script:ProgressMessage $frame}
 function Wait-WithProgress([int]$Milliseconds,[int]$Interval=100){if($Milliseconds -le 0){return};if($ElevatedChild -or !$script:ShowWaitProgress){Start-Sleep -Milliseconds $Milliseconds;return};$timer=[Diagnostics.Stopwatch]::StartNew();while($timer.ElapsedMilliseconds -lt $Milliseconds){$remaining=$Milliseconds-[int]$timer.ElapsedMilliseconds;if($remaining -le 0){break};Start-Sleep -Milliseconds ([Math]::Min($Interval,$remaining));if($timer.ElapsedMilliseconds -lt $Milliseconds){Pulse-OperationProgress}}}
 function Clear-OperationProgress{if($ElevatedChild -or !$script:ShowWaitProgress){return};if($script:ProgressLineActive){$startLeft=[int]$script:ProgressLineStartLeft;$startTop=[int]$script:ProgressLineStartTop;try{[Console]::SetCursorPosition($startLeft,$startTop);[Console]::Write((' '*$script:ProgressLineWidth));[Console]::SetCursorPosition($startLeft,$startTop)}catch{$clear=[char]13+(' '*$script:ProgressLineWidth)+[char]13;try{[Console]::Write($clear)}catch{Write-Host $clear -NoNewline}};$script:ProgressLineWidth=0;$script:ProgressLineActive=$false;$script:ProgressLineStartLeft=$null;$script:ProgressLineStartTop=$null};if($script:ProgressCursorHidden){try{[Console]::CursorVisible=$script:ProgressCursorWasVisible}catch{};$script:ProgressCursorHidden=$false};Restore-ProgressControlC;$script:ProgressHandoffActive=$false}
 function Save-ElevationResult([bool]$Success,[string]$Message){if(!$ElevatedChild -or !$ElevationResultPath){return};$result=[pscustomobject]@{success=$Success;message=$Message};try{[IO.Directory]::CreateDirectory((Split-Path -Parent $ElevationResultPath))|Out-Null;[IO.File]::WriteAllText($ElevationResultPath,(ConvertTo-Json -InputObject $result -Compress),[Text.UTF8Encoding]::new($false))}catch{}}
@@ -273,7 +274,7 @@ function Ensure-Admin([string]$ChildTarget){
    if($child.HasExited){Start-Sleep -Milliseconds 250;if(Test-Path $resultPath){continue};throw ("管理员子进程已退出，代码 {0}，但没有返回结果。" -f $child.ExitCode)}
     if(Test-Path $progressPath){try{$progress=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($progressPath,[Text.Encoding]::UTF8));if($progress.stage){$stage=[string]$progress.stage}}catch{}}
     if($isProgress){$frames=@('|','/','-','\');$frame=$frames[$frameIndex%$frames.Count];$frameIndex++;Write-ProgressLine $stage $frame}elseif($isStatic -and $stage -ne $lastPrintedStage){[Console]::WriteLine($stage);$lastPrintedStage=$stage}
-   Start-Sleep -Milliseconds 100
+   Start-Sleep -Milliseconds 75
   }
    if($isProgress){Clear-OperationProgress}
   $script:ElevationResultMessage=[string]$result.message;if(!$result.success){throw $script:ElevationResultMessage}
@@ -382,6 +383,15 @@ function Invoke-ControllerRequest([string]$Base,[string]$Path,[string]$Method,[i
  }
 }
 function Get-Api([string]$path,[int]$TimeoutSeconds=5){
+ if($path -eq '/version'){
+  # Avoid Windows TCP refusal retries while the controller is offline.
+  $probe=[Net.Sockets.TcpClient]::new()
+  try{
+   $connect=$probe.BeginConnect([Net.IPAddress]::Loopback,([uri]$Api).Port,$null,$null)
+   if(!$connect.AsyncWaitHandle.WaitOne(80)){throw 'timeout'}
+   $probe.EndConnect($connect)
+  }catch{throw 'Mihomo 未启动，请先运行 px start。'}finally{$probe.Dispose()}
+ }
  try{Invoke-ControllerRequest $Api $path GET $TimeoutSeconds}
  catch [OperationCanceledException]{throw}
  catch{if($_.Exception.Message -like '*请求超时*'){throw};throw 'Mihomo 未启动，请先运行 px start。'}
@@ -577,11 +587,11 @@ function Get-LightTunnelRequestRoutes([string]$Url){
  if(!@($routes|Where-Object{$_.ProxyUrl -eq ''}).Count){$routes.Add([pscustomobject]@{ProxyUrl=''})};return @($routes.ToArray())
 }
 function Get-HttpTextWithProgress([string]$Url,[string]$Message,[int]$TimeoutSec=30){
- $routes=@(Get-LightTunnelRequestRoutes $Url);$lastError='网络请求未成功。';$task={param($requestUrl,$proxyUrl,$timeout)$ProgressPreference='SilentlyContinue';$response=$null;$reader=$null;try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;$request=[Net.HttpWebRequest]::Create($requestUrl);$request.Method='GET';$request.UserAgent='LightTunnel/1.1.3';$request.Headers['Cache-Control']='no-cache';$request.Timeout=[Math]::Max(1,$timeout)*1000;$request.ReadWriteTimeout=[Math]::Max(1,$timeout)*1000;$request.AllowAutoRedirect=$true;if($proxyUrl){$request.Proxy=[Net.WebProxy]::new($proxyUrl)}else{$request.Proxy=$null};$response=$request.GetResponse();$reader=[IO.StreamReader]::new($response.GetResponseStream(),[Text.Encoding]::UTF8);return [pscustomobject]@{ok=$true;content=$reader.ReadToEnd();error=''}}catch{return [pscustomobject]@{ok=$false;content='';error=[string]$_.Exception.Message}}finally{if($reader){$reader.Dispose()};if($response){$response.Dispose()}}}
+ $routes=@(Get-LightTunnelRequestRoutes $Url);$lastError='网络请求未成功。';$task={param($requestUrl,$proxyUrl,$timeout)$ProgressPreference='SilentlyContinue';$response=$null;$reader=$null;try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;$request=[Net.HttpWebRequest]::Create($requestUrl);$request.Method='GET';$request.UserAgent='LightTunnel/1.2.0';$request.Headers['Cache-Control']='no-cache';$request.Timeout=[Math]::Max(1,$timeout)*1000;$request.ReadWriteTimeout=[Math]::Max(1,$timeout)*1000;$request.AllowAutoRedirect=$true;if($proxyUrl){$request.Proxy=[Net.WebProxy]::new($proxyUrl)}else{$request.Proxy=$null};$response=$request.GetResponse();$reader=[IO.StreamReader]::new($response.GetResponseStream(),[Text.Encoding]::UTF8);return [pscustomobject]@{ok=$true;content=$reader.ReadToEnd();error=''}}catch{return [pscustomobject]@{ok=$false;content='';error=[string]$_.Exception.Message}}finally{if($reader){$reader.Dispose()};if($response){$response.Dispose()}}}
  $attemptTimeout=[Math]::Max(8,[int][Math]::Ceiling($TimeoutSec/[double][Math]::Max(1,$routes.Count)));foreach($route in $routes){$result=Invoke-BackgroundWithProgress $task $Message @($Url,[string]$route.ProxyUrl,$attemptTimeout) -KeepProgress;if($result -and $result.ok){return [string]$result.content};if($result -and $result.error){$lastError=[string]$result.error}};throw $lastError
 }
 function Save-HttpFileWithProgress([string]$Url,[string]$Path,[string]$Message,[int]$TimeoutSec=45){
- $routes=@(Get-LightTunnelRequestRoutes $Url);$lastError='文件下载未成功。';$null=[IO.Directory]::CreateDirectory((Split-Path $Path));$task={param($requestUrl,$outputPath,$proxyUrl,$timeout)$ProgressPreference='SilentlyContinue';$response=$null;$inputStream=$null;$outputStream=$null;try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;$request=[Net.HttpWebRequest]::Create($requestUrl);$request.Method='GET';$request.UserAgent='LightTunnel/1.1.3';$request.Headers['Cache-Control']='no-cache';$request.Timeout=[Math]::Max(1,$timeout)*1000;$request.ReadWriteTimeout=[Math]::Max(1,$timeout)*1000;$request.AllowAutoRedirect=$true;if($proxyUrl){$request.Proxy=[Net.WebProxy]::new($proxyUrl)}else{$request.Proxy=$null};$response=$request.GetResponse();$inputStream=$response.GetResponseStream();$outputStream=[IO.File]::Open($outputPath,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None);$inputStream.CopyTo($outputStream);$outputStream.Flush();return [pscustomobject]@{ok=($outputStream.Length -gt 0);error=''}}catch{return [pscustomobject]@{ok=$false;error=[string]$_.Exception.Message}}finally{if($outputStream){$outputStream.Dispose()};if($inputStream){$inputStream.Dispose()};if($response){$response.Dispose()}}}
+ $routes=@(Get-LightTunnelRequestRoutes $Url);$lastError='文件下载未成功。';$null=[IO.Directory]::CreateDirectory((Split-Path $Path));$task={param($requestUrl,$outputPath,$proxyUrl,$timeout)$ProgressPreference='SilentlyContinue';$response=$null;$inputStream=$null;$outputStream=$null;try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;$request=[Net.HttpWebRequest]::Create($requestUrl);$request.Method='GET';$request.UserAgent='LightTunnel/1.2.0';$request.Headers['Cache-Control']='no-cache';$request.Timeout=[Math]::Max(1,$timeout)*1000;$request.ReadWriteTimeout=[Math]::Max(1,$timeout)*1000;$request.AllowAutoRedirect=$true;if($proxyUrl){$request.Proxy=[Net.WebProxy]::new($proxyUrl)}else{$request.Proxy=$null};$response=$request.GetResponse();$inputStream=$response.GetResponseStream();$outputStream=[IO.File]::Open($outputPath,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None);$inputStream.CopyTo($outputStream);$outputStream.Flush();return [pscustomobject]@{ok=($outputStream.Length -gt 0);error=''}}catch{return [pscustomobject]@{ok=$false;error=[string]$_.Exception.Message}}finally{if($outputStream){$outputStream.Dispose()};if($inputStream){$inputStream.Dispose()};if($response){$response.Dispose()}}}
  $attemptTimeout=[Math]::Max(8,[int][Math]::Ceiling($TimeoutSec/[double][Math]::Max(1,$routes.Count)));foreach($route in $routes){Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue;$result=Invoke-BackgroundWithProgress $task $Message @($Url,$Path,[string]$route.ProxyUrl,$attemptTimeout) -KeepProgress;if($result -and $result.ok -and (Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path).Length -gt 0){return};if($result -and $result.error){$lastError=[string]$result.error}};Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue;throw $lastError
 }
 function Get-GroupDelays{if($script:NoTest){return $null};try{$url=[uri]::EscapeDataString("http://cp.cloudflare.com/generate_204");Set-OperationStage "正在测延迟";Get-Api ("/group/PROXY/delay?url={0}&timeout=5000" -f $url) 35}catch{if($_.Exception -is [System.Management.Automation.PipelineStoppedException] -or $_.Exception -is [System.OperationCanceledException]){throw};return $null}finally{Clear-OperationProgress}}
@@ -881,10 +891,10 @@ function Start-Core([switch]$UseCachedSubscription,[switch]$StartupMaintenanceDo
  # Return immediately when this instance is already healthy; avoid rebuilding configs,
  # refreshing subscriptions, and checking startup assets on an already running core.
   $existing=Get-Process mihomo -ErrorAction SilentlyContinue|Where-Object{$_.Path -eq $Core}|Select-Object -First 1
-  if($existing){if(Test-MihomoApi){Invoke-MonthlyAutoUpdate;Say ("Already running (PID {0})." -f $existing.Id);return};throw ("检测到 Mihomo 进程（PID {0}），但本机 API 无响应。为避免重复启动，请先运行 px stop，再运行 px start。" -f $existing.Id)}
+  if($existing){if(Test-MihomoApi){Say ("Already running (PID {0})." -f $existing.Id);return};throw ("检测到 Mihomo 进程（PID {0}），但本机 API 无响应。为避免重复启动，请先运行 px stop，再运行 px start。" -f $existing.Id)}
  $apiLive=$false
  try{$null=Get-Api '/version';$apiLive=$true}catch{}
- if($apiLive){Invoke-MonthlyAutoUpdate;Say 'Mihomo is already running; local API responded.';return}
+ if($apiLive){Say 'Mihomo is already running; local API responded.';return}
 
  # Elevate before doing network work or writing generated configs. The parent process
  # therefore does not repeat this work before handing execution to the elevated child.
@@ -961,7 +971,7 @@ function Start-Core([switch]$UseCachedSubscription,[switch]$StartupMaintenanceDo
  for($i=0;$i -lt 10;$i++){
   try{$records=@(Get-NodeRecords);if($records.Count){break}}catch{}
   if($p.HasExited){break}
-  Wait-WithProgress 1000
+  Wait-WithProgress 1000 80
  }
  if(!$records.Count -and $source -match '^https?://' -and !$useLocalNodes -and (Test-Path -LiteralPath $CacheFile)){
   Write-Host '订阅节点未加载，正在使用本地缓存重试。' -ForegroundColor Gray
@@ -987,7 +997,7 @@ function Start-Core([switch]$UseCachedSubscription,[switch]$StartupMaintenanceDo
   for($i=0;$i -lt 20;$i++){
    try{$records=@(Get-NodeRecords);if($records.Count){break}}catch{}
    if($p.HasExited){break}
-   Wait-WithProgress 1000
+   Wait-WithProgress 1000 80
   }
  }
  if(!$records.Count){
@@ -1016,7 +1026,7 @@ function Start-Core([switch]$UseCachedSubscription,[switch]$StartupMaintenanceDo
  # The core is now routing traffic, so missing optional assets can be fetched
  # through the proxy. Keep startup alive if GitHub is unavailable.
  if(!$StartupMaintenanceDone -and !$script:NoUpdate){
-  Invoke-MonthlyAutoUpdate
+
   $geoIpReady=Test-StartupAsset $geoIpPath;$geoSiteReady=Test-StartupAsset $geoSitePath
   if(!$geoIpReady -or !$geoSiteReady){
    try{Update-OfficialSources -MissingOnly|Out-Null}catch{}
@@ -1059,8 +1069,8 @@ function Stop-Core{
  $id=$null;$p=$null;if(Test-Path $PidFile){try{$id=[int](Get-Content $PidFile -Raw)}catch{}};if($id){$p=Get-Process -Id $id -ErrorAction SilentlyContinue;if(!(Test-ManagedMihomoProcess $p)){$id=$null;$p=$null}};if(!$id){$p=Get-Process mihomo -ErrorAction SilentlyContinue|Where-Object{Test-ManagedMihomoProcess $_}|Select-Object -First 1;if($p){$id=$p.Id}}
  Ensure-Admin;if($script:ElevationRequested){return};if(!$id){Remove-Item $PidFile,$MainProxyPortFile,$MainDirectPortFile -Force -ErrorAction SilentlyContinue;Restore-StaleTunRoutes;return};$p=Get-Process -Id $id -ErrorAction SilentlyContinue;if(!(Test-ManagedMihomoProcess $p)){Remove-Item $PidFile,$MainProxyPortFile,$MainDirectPortFile -Force -ErrorAction SilentlyContinue;Restore-StaleTunRoutes;return}
  Set-OperationStage '停止 TUN 并关闭 Mihomo 核心'
- try{$script:ProgressHandoffActive=$true;Set-Api '/configs' 'PATCH' @{tun=@{enable=$false}};Wait-WithProgress 2000}catch{Say 'Mihomo 控制接口无响应，正在强制关闭核心。'}finally{$script:ProgressHandoffActive=$false};Stop-Process $id -Force -ErrorAction SilentlyContinue
- Set-OperationStage '等待 Mihomo 退出';for($i=0;$i -lt 20;$i++){Wait-WithProgress 250;if(!(Get-Process -Id $id -ErrorAction SilentlyContinue)){break}};Remove-Item $PidFile,$MainProxyPortFile,$MainDirectPortFile -Force -ErrorAction SilentlyContinue;Set-OperationStage '正在恢复 Windows 网络路由';Restore-StaleTunRoutes
+ try{$script:ProgressHandoffActive=$true;Set-Api '/configs' 'PATCH' @{tun=@{enable=$false}};for($n=0;$n -lt 15;$n++){Wait-WithProgress 100;if(!(Get-Api '/configs' 1).tun.enable){break}}}catch{Say 'Mihomo 控制接口无响应，正在强制关闭核心。'}finally{$script:ProgressHandoffActive=$false};Stop-Process $id -Force -ErrorAction SilentlyContinue
+ Set-OperationStage '等待 Mihomo 退出';for($i=0;$i -lt 20;$i++){if($p.WaitForExit(80)){break};Pulse-OperationProgress};Remove-Item $PidFile,$MainProxyPortFile,$MainDirectPortFile -Force -ErrorAction SilentlyContinue;Set-OperationStage '正在恢复 Windows 网络路由';Restore-StaleTunRoutes
 }
 function Is-ImportedSubscription($profile){return (!$profile.url -and $profile.path)}
 function Get-SubscriptionListSuffix($profile){if(!$profile.quotaInfo){return ''};$stamp=Convert-QuotaDateTime $profile.infoUpdatedAt;if(!$stamp -or ([DateTimeOffset]::Now-$stamp).TotalHours -gt 48){return ''};$parts=Get-SubscriptionStatusParts $profile $profile.quotaInfo;$visible=@($parts.Parts|Where-Object{$_ -ne '永不到期'});if($visible.Count){return ('（{0}）' -f ($visible -join '，'))};return ''}
@@ -1191,7 +1201,7 @@ function Get-NextResetDateCandidate($profile,$info){$value=if($profile -and $pro
 function Write-SubscriptionInfoLine($profile,$info){$label=if($profile -and $profile.name){[string]$profile.name}else{'当前订阅'};$status=Get-SubscriptionStatusParts $profile $info;Write-Host '当前订阅：' -NoNewline -ForegroundColor Gray;Write-Host $label -NoNewline -ForegroundColor Gray;$visibleParts=@($status.Parts|Where-Object{$_ -ne '永不到期'});if($visibleParts.Count){Write-Host ('（{0}）' -f ($visibleParts -join '，')) -NoNewline -ForegroundColor Gray};Write-Host ''}
 function Write-CurrentNodeLine([string]$Prefix,[string]$Name,$Delay,[switch]$ShowDelay){Write-Host $Prefix -NoNewline -ForegroundColor Gray;Write-Host (Format-NodeName $Name) -NoNewline -ForegroundColor Gray;if($ShowDelay -and !$script:NoTest){Write-Host '  ' -NoNewline;Write-DelayText $Delay};Write-Host ''}
 function Show-CurrentNode{$running=Test-MihomoApi;if($running -and !$script:NoTest){Set-OperationStage '正在测延迟'};$profile=Get-ActiveSubscription;$snap=Get-CurrentSubscriptionInfo;$mode=Get-CurrentMode;$label=Get-ModeLabel $mode;$name='';$delay=$null;$showDelay=$false;if($mode -eq 'direct'){$name='直连'}elseif($running){if($mode -eq 'global'){$global=Get-Api '/proxies/GLOBAL';if([string]$global.now -eq 'DIRECT'){$name='直连'}elseif([string]$global.now -eq 'PROXY'){$nodeGroup=Get-Api '/proxies/PROXY';$name=[string]$nodeGroup.now;$delay=Get-NodeDelay $name;$showDelay=$true}else{$name=[string]$global.now}}else{$nodeGroup=Get-Api '/proxies/PROXY';$name=[string]$nodeGroup.now;$delay=Get-NodeDelay $name;$showDelay=$true}}else{try{$records=@(Get-OfflineNodeRecords);$selected=@($records|Where-Object Now|Select-Object -First 1);$name=if($selected.Count){[string]$selected[0].Name}else{[string]$records[0].Name}}catch{$name='核心未运行'}};Clear-OperationProgress;if(!$name){$name='核心未运行'};Write-Host '当前模式：' -NoNewline -ForegroundColor Gray;Write-Host $label -ForegroundColor Gray;Write-CurrentNodeLine '当前节点：' $name $delay -ShowDelay:$showDelay;if($profile -or $snap.Info){Write-SubscriptionInfoLine $profile $snap.Info}}
-function Show-ConnectedSummary{$profile=Get-ActiveSubscription;$snap=Get-CurrentSubscriptionInfo;$g=Get-Api '/proxies/PROXY';$name=[string]$g.now;$delay=Get-NodeDelay $name;Clear-OperationProgress;Write-TerminalColorText '已连上：' '#16C60C' -NoNewline;Write-Host (Format-NodeName $name) -NoNewline -ForegroundColor Gray;if(!$script:NoTest){Write-Host '  ' -NoNewline;Write-DelayText $delay};$status=Get-SubscriptionStatusParts $profile $snap.Info;$parts=@($status.Parts|Where-Object{$_ -ne '永不到期'});if($parts.Count -and $profile){Write-Host ('（{0}，{1}）' -f $profile.name,($parts -join '，')) -ForegroundColor Gray}else{Write-Host ''}}
+function Show-ConnectedSummary{$profile=Get-ActiveSubscription;$snap=Get-CurrentSubscriptionInfo;$g=Get-Api '/proxies/PROXY';$name=[string]$g.now;$delay=Get-NodeDelay $name;$status=Get-SubscriptionStatusParts $profile $snap.Info;Clear-OperationProgress;Write-TerminalColorText '已连上：' '#16C60C' -NoNewline;Write-Host (Format-NodeName $name) -NoNewline -ForegroundColor Gray;if(!$script:NoTest){Write-Host '  ' -NoNewline;Write-DelayText $delay};$parts=@($status.Parts|Where-Object{$_ -ne '永不到期'});if($parts.Count -and $profile){Write-Host ('（{0}，{1}）' -f $profile.name,($parts -join '，')) -ForegroundColor Gray}else{Write-Host ''}}
 function Show-StartupWarnings([string]$ElevatedMessage){$warnings=@($script:StartupWarnings);if($ElevatedMessage){$warnings+=@($ElevatedMessage -split "`r?`n"|Where-Object{$_ -match '^无法获取|^缺少规则资源文件|^缺少 edit\.exe'})};foreach($warning in @($warnings|Select-Object -Unique)){Write-StatusMessage $warning 'Yellow'}}
 function Convert-PartialDateInput([string]$value){if($value -notmatch '^(?:\d{8}|\d{10}|\d{12}|\d{14})$'){throw '请输入 8、10、12 或 14 位数字：YYYYMMDD[HH[mm[ss]]]。'};$year=[int]$value.Substring(0,4);$month=[int]$value.Substring(4,2);$day=[int]$value.Substring(6,2);$hour=0;$minute=0;$second=0;if($value.Length -ge 10){$hour=[int]$value.Substring(8,2)};if($value.Length -ge 12){$minute=[int]$value.Substring(10,2)};if($value.Length -ge 14){$second=[int]$value.Substring(12,2)};try{return [datetime]::new($year,$month,$day,$hour,$minute,$second,[DateTimeKind]::Local)}catch{throw '日期或时间无效。'}}
 function Convert-ResetDateInput([string]$value){if($value -notmatch '^(?<date>\d{8}|\d{10}|\d{12}|\d{14}),(?<days>[1-9]\d{0,4})$'){throw '格式应为 YYYYMMDD[HH[mm[ss]]],天数，例如 20260909,30。'};$dateText=$Matches.date;$periodDays=[int]$Matches.days;if($periodDays -gt 36500){throw '重置周期不能超过 36500 天。'};$date=Convert-PartialDateInput $dateText;return [pscustomobject]@{Date=$date;PeriodDays=$periodDays}}
@@ -1243,7 +1253,7 @@ function Get-OfficialJson([string]$url){
  $cacheDir=Join-Path $Root 'runtime\github-api-cache';[IO.Directory]::CreateDirectory($cacheDir)|Out-Null;$sha=[Security.Cryptography.SHA256]::Create();try{$key=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($url))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()};$cachePath=Join-Path $cacheDir ($key+'.json')
  $request={param($apiUrl)
   $ProgressPreference='SilentlyContinue';[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-  try{$value=Invoke-RestMethod -Uri $apiUrl -Headers @{'User-Agent'='LightTunnel/1.1.3';'Accept'='application/vnd.github+json'} -TimeoutSec 30;return [pscustomobject]@{ok=$true;value=$value;status=200;error=''}}catch{
+  try{$value=Invoke-RestMethod -Uri $apiUrl -Headers @{'User-Agent'='LightTunnel/1.2.0';'Accept'='application/vnd.github+json'} -TimeoutSec 30;return [pscustomobject]@{ok=$true;value=$value;status=200;error=''}}catch{
    $status=0;$detail=$_.Exception.Message;$body='';try{$status=[int]$_.Exception.Response.StatusCode;$stream=$_.Exception.Response.GetResponseStream();if($stream){$reader=[IO.StreamReader]::new($stream);$body=$reader.ReadToEnd();$reader.Dispose()}}catch{};if($body){$detail=$body}
    if($status -eq 403 -and $apiUrl -match '^https://api\.github\.com/repos/(?<repo>[^/]+/[^/]+)/releases/latest$'){$repoName=$Matches.repo;try{$page=Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/'+$repoName+'/releases/latest') -TimeoutSec 25 -MaximumRedirection 10;$tag='';if($page.BaseResponse.ResponseUri.AbsoluteUri -match '/releases/tag/(?<tag>[^/?#]+)'){$tag=[uri]::UnescapeDataString($Matches.tag)};if(!$tag -and $page.Content -match '(?i)"tag_name"\s*:\s*"(?<tag>[^"\s]+)"'){$tag=$Matches.tag};$assetList=[Collections.Generic.List[object]]::new();$assetPattern='(?i)href="(?<href>/'+[regex]::Escape($repoName)+'/releases/download/[^"?#]+)"';foreach($item in [regex]::Matches([string]$page.Content,$assetPattern)){$href=[System.Net.WebUtility]::HtmlDecode($item.Groups['href'].Value);$assetList.Add([pscustomobject]@{name=[uri]::UnescapeDataString(($href -split '/')[-1]);browser_download_url=('https://github.com'+$href);digest=''})};if($tag -and $assetList.Count){return [pscustomobject]@{ok=$true;value=[pscustomobject]@{tag_name=$tag;assets=@($assetList.ToArray())};status=200;error=''}}}catch{}}
    return [pscustomobject]@{ok=$false;value=$null;status=$status;error=$detail}
@@ -1254,7 +1264,7 @@ function Get-OfficialJson([string]$url){
  if($result -and $result.status -eq 403 -and (Test-Path -LiteralPath $cachePath) -and ((Get-Date)-(Get-Item -LiteralPath $cachePath).LastWriteTime).TotalMinutes -lt 30){return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cachePath,[Text.Encoding]::UTF8)))}
  if($result){throw $result.error};throw 'GitHub 更新检查后台请求没有返回结果。'
 }
-function Save-VerifiedDownload([string]$url,[string]$destination,[string]$digest,[string]$ProgressLabel='正在下载文件',[switch]$KeepProgress){$part=$destination+'.download';try{$task={param($downloadUrl,$outputFile)$ProgressPreference='SilentlyContinue';[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;Invoke-WebRequest -Uri $downloadUrl -OutFile $outputFile -UseBasicParsing -TimeoutSec 180 -Headers @{ 'User-Agent'='LightTunnel/1.1.3' };return (Get-Item -LiteralPath $outputFile).Length};$length=Invoke-BackgroundWithProgress $task $ProgressLabel @($url,$part) -KeepProgress:$KeepProgress;if($null -eq $length -or [long]$length -lt 1024){throw '下载文件为空或过小。'};if($digest -match '^sha256:([a-fA-F0-9]{64})$'){$expected=$Matches[1].ToLowerInvariant();$sha=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($part)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()};if($actual -ne $expected){throw 'SHA-256 校验失败。'}};Move-Item -LiteralPath $part -Destination $destination -Force}finally{Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue}}
+function Save-VerifiedDownload([string]$url,[string]$destination,[string]$digest,[string]$ProgressLabel='正在下载文件',[switch]$KeepProgress){$part=$destination+'.download';try{$task={param($downloadUrl,$outputFile)$ProgressPreference='SilentlyContinue';[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;Invoke-WebRequest -Uri $downloadUrl -OutFile $outputFile -UseBasicParsing -TimeoutSec 180 -Headers @{ 'User-Agent'='LightTunnel/1.2.0' };return (Get-Item -LiteralPath $outputFile).Length};$length=Invoke-BackgroundWithProgress $task $ProgressLabel @($url,$part) -KeepProgress:$KeepProgress;if($null -eq $length -or [long]$length -lt 1024){throw '下载文件为空或过小。'};if($digest -match '^sha256:([a-fA-F0-9]{64})$'){$expected=$Matches[1].ToLowerInvariant();$sha=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($part)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()};if($actual -ne $expected){throw 'SHA-256 校验失败。'}};Move-Item -LiteralPath $part -Destination $destination -Force}finally{Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue}}
 function Get-FileSha256([string]$Path){$sha=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}}
 function Update-OfficialSources([switch]$Force,[switch]$MissingOnly){
   $stage=if($MissingOnly){'正在获取缺失规则资源'}elseif($Force){'正在获取最新版规则资源'}else{'正在检查官方规则资源'};Set-OperationStage $stage;[IO.Directory]::CreateDirectory($DataDir)|Out-Null;$release=Get-OfficialJson 'https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/latest';$assets=@($release.assets);$targets=@(@{Pattern='(?i)^geoip\.dat$';Path=(Join-Path $DataDir 'GeoIP.dat');Label='GeoIP'},@{Pattern='(?i)^geosite\.dat$';Path=(Join-Path $DataDir 'GeoSite.dat');Label='GeoSite'});$changed=0;$skipped=0
@@ -1325,8 +1335,8 @@ function Install-PendingMihomoCore {
  $state=Get-AutoUpdateState
  $pending=Join-Path $Root 'runtime\mihomo.pending.exe'
  if(!$state.pendingCore -and !(Test-Path -LiteralPath $pending -PathType Leaf)){return}
+ Set-OperationStage '正在安装待更新的 Mihomo 内核'
  $oldSilent=$script:SilentAutoUpdate
- $script:SilentAutoUpdate=$true
  try{
   if(Test-Path -LiteralPath $pending -PathType Leaf){
    try{$staged=Read-MihomoExecutableVersion $pending}catch{
@@ -1342,8 +1352,8 @@ function Install-PendingMihomoCore {
    Remove-Item -LiteralPath $pending -Force -ErrorAction Stop
   }else{
    # Older installs may have a pending flag but no staged binary.
-   $plan=Get-OfficialCorePlan -Quiet
-   if(!$plan.IsLatest){$result=Update-OfficialCore $plan;Write-AutoUpdateLog ('已应用待更新内核：{0}' -f $result.Version)}
+   return # Background maintenance recovers a missing staged binary.
+
   }
   $state.pendingCore=$false
   Save-AutoUpdateState $state
@@ -1392,6 +1402,33 @@ function Get-AutoUpdateState{if(Test-Path -LiteralPath $AutoUpdateStateFile){try
 function Get-AutoUpdatePeriod([datetime]$BeijingTime){if($BeijingTime.Day -ge 15){return $BeijingTime.ToString('yyyy-MM')};return $BeijingTime.AddMonths(-1).ToString('yyyy-MM')}
 function Save-AutoUpdateState($state){[IO.Directory]::CreateDirectory((Split-Path -Parent $AutoUpdateStateFile))|Out-Null;[IO.File]::WriteAllText($AutoUpdateStateFile,(ConvertTo-Json -InputObject $state -Depth 5),[Text.UTF8Encoding]::new($false))}
 function Write-AutoUpdateLog([string]$message){try{$path=Join-Path $Root 'logs\auto-update.log';[IO.Directory]::CreateDirectory((Split-Path -Parent $path))|Out-Null;$stamp=[datetime]::Now.ToString('yyyy-MM-dd HH:mm:ss');[IO.File]::AppendAllText($path,('[{0}] {1}{2}' -f $stamp,$message,[Environment]::NewLine),[Text.Encoding]::UTF8)}catch{}}
+function Test-MonthlyMaintenanceDue {
+ if($script:NoUpdate){return $false}
+ $state=Get-AutoUpdateState
+ $period=Get-AutoUpdatePeriod ([datetime]::UtcNow.AddHours(8))
+ return ($state.pendingEdit -or ($state.pendingCore -and ![IO.File]::Exists((Join-Path $Root 'runtime\mihomo.pending.exe'))) -or $state.lastCheckedMonth -ne $period)
+}
+function Start-MonthlyMaintenance {
+ if($ElevatedChild -or $script:NoUpdate){return}
+ try{
+  if(!(Test-MonthlyMaintenanceDue)){return}
+  $engine=if($PSVersionTable.PSEdition -eq 'Core'){'pwsh.exe'}else{'powershell.exe'}
+  $arguments='-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -MonthlyWorker' -f (Join-Path $Root 'main.ps1')
+  Start-Process -FilePath (Join-Path $PSHOME $engine) -ArgumentList $arguments -WorkingDirectory $Root -WindowStyle Hidden -ErrorAction Stop
+  Write-Host '已启动后台自动更新检查。' -ForegroundColor DarkGray
+ }catch{Write-AutoUpdateLog $_.Exception.Message;Write-Host '未能启动后台自动更新检查。' -ForegroundColor Yellow}
+}
+function Invoke-MonthlyWorker {
+ $lock=$null
+ try{
+  [IO.Directory]::CreateDirectory((Split-Path $AutoUpdateLockFile))|Out-Null
+  $lock=[IO.File]::Open($AutoUpdateLockFile,'OpenOrCreate','ReadWrite','None')
+  if(Test-MonthlyMaintenanceDue){
+   Write-AutoUpdateLog '开始后台自动更新检查。'
+   Invoke-MonthlyAutoUpdate
+  }
+ }catch{Write-AutoUpdateLog $_.Exception.Message}finally{if($lock){$lock.Dispose()}}
+}
 function Invoke-MonthlyAutoUpdate {
  if($script:NoUpdate){return}
  $oldSilent=$script:SilentAutoUpdate
@@ -1423,7 +1460,7 @@ function Invoke-MonthlyAutoUpdate {
    $plan=Get-OfficialCorePlan -Quiet
    if(!$plan.IsLatest){
     $running=Get-Process mihomo -ErrorAction SilentlyContinue|Where-Object{$_.Path -eq $Core}|Select-Object -First 1
-    if($running){
+    if($running -or $MonthlyWorker){
      $staged=$null
      if(Test-Path -LiteralPath $pending -PathType Leaf){try{$staged=Read-MihomoExecutableVersion $pending}catch{}}
      if(!$staged -or $staged.Number -lt $plan.LatestVersion){$null=Update-OfficialCore $plan -StageOnly}
@@ -1708,7 +1745,7 @@ function Invoke-EditCommand([string]$target,[string]$argument){
   }finally{foreach($tempFile in @($tempEditPath,$tempEncodedPath)){if($tempFile -and (Test-Path -LiteralPath $tempFile)){Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue}}}
   if($target -ieq 'sub' -and $argument -and $profile -and (Test-MihomoApi)){$active=Get-ActiveSubscription;if($active -and [string]$active.id -eq [string]$profile.id){$reloaded=Reload-UpdatedActiveProvider @($profile) 7;if(!$reloaded -and $script:SubscriptionReloadNotice){Write-StatusMessage $script:SubscriptionReloadNotice 'Yellow'}}}
 }
-try{
+try{if($MonthlyWorker){Invoke-MonthlyWorker;return}
  if(!$Command){Show-AppInfo;return}
  $known=@('start','stop','restart','status','list','select','current','spinfo','spinfo-set','di','ru','go','logs','test','import','update','recover','sub','sub-add','sub-remove','edit','?')
  if($Command -notin $known){throw ("未知命令：'{0}'。输入 ? 或 /? 查看帮助。" -f $Command)}
@@ -1728,10 +1765,10 @@ try{
  switch($Command){
   '?' { Show-Help }
   'import' { if($Target -and $Name){Import-Nodes $Target $Name}else{Invoke-InteractivePage {Import-Nodes $Target $Name}} }
-  'start' { Start-Core *> $null;if($ElevatedChild){$message=$script:StartupWarnings -join [Environment]::NewLine;Save-ElevationResult $true $message}elseif($script:ElevationRequested){Show-ConnectedSummary;Show-StartupWarnings $script:ElevationResultMessage}else{Show-ConnectedSummary;Show-StartupWarnings ''} }
+  'start' { Start-Core *> $null;if($ElevatedChild){$message=$script:StartupWarnings -join [Environment]::NewLine;Save-ElevationResult $true $message}elseif($script:ElevationRequested){Show-ConnectedSummary;Start-MonthlyMaintenance;Show-StartupWarnings $script:ElevationResultMessage}else{Show-ConnectedSummary;Start-MonthlyMaintenance;Show-StartupWarnings ''} }
   'stop' { Stop-Core *> $null;if($ElevatedChild){Save-ElevationResult $true 'Mihomo 已停止。'}elseif($script:ElevationRequested){Clear-OperationProgress;Write-Host $script:ElevationResultMessage}else{Clear-OperationProgress;Write-Host 'Mihomo 已停止。'} }
   'recover' { Ensure-Admin *> $null;if($ElevatedChild){Restore-StaleTunRoutes *> $null;Save-ElevationResult $true '路由清理已完成。'}elseif($script:ElevationRequested){Clear-OperationProgress;Write-Host $script:ElevationResultMessage}else{Restore-StaleTunRoutes *> $null;Clear-OperationProgress;Write-Host '路由清理已完成。'} }
-  'restart' { Stop-Core *> $null;if($script:ElevationRequested){Show-ConnectedSummary;Show-StartupWarnings $script:ElevationResultMessage;return};Start-Core *> $null;if($ElevatedChild){$message=$script:StartupWarnings -join [Environment]::NewLine;Save-ElevationResult $true $message}else{Show-ConnectedSummary;Show-StartupWarnings ''} }
+  'restart' { Stop-Core *> $null;if($script:ElevationRequested){Show-ConnectedSummary;Start-MonthlyMaintenance;Show-StartupWarnings $script:ElevationResultMessage;return};Start-Core *> $null;if($ElevatedChild){$message=$script:StartupWarnings -join [Environment]::NewLine;Save-ElevationResult $true $message}else{Show-ConnectedSummary;Start-MonthlyMaintenance;Show-StartupWarnings ''} }
   'status' { Show-Status }
   'di' { Set-ModeCommand 'direct' }
   'ru' { Set-ModeCommand 'rule' }
